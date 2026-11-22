@@ -1766,6 +1766,8 @@ function shortBusLabel(value) {
 }
 
 function vehiclePopup(feature) {
+  // Some feeds (Toei, Nagano) publish no speed: say so, never "0 km/h".
+  const hasSpeed = feature.properties.speed !== undefined && feature.properties.speed !== null && Number.isFinite(Number(feature.properties.speed));
   const speedKmh = Number(feature.properties.speed || 0) * 3.6;
   const updated = feature.properties.timestamp
     ? `${formatTimeLocal(feature.properties.timestamp)} ${feedTzLabel()}`
@@ -1777,7 +1779,7 @@ function vehiclePopup(feature) {
       <strong>${escapeHtml(vehicleNoun().replace(/^./, (c) => c.toUpperCase()))} ${escapeHtml(shortBusLabel(feature.properties.label || feature.properties.id || "—"))}</strong>
     </div>
     <div class="popup-rows">
-      <span class="strong">${Math.round(speedKmh)} km/h${bearing ? ` · heading ${Math.round(Number(bearing))}°` : ""}</span>
+      <span class="strong">${hasSpeed ? `${Math.round(speedKmh)} km/h` : "Speed not reported"}${bearing ? ` · heading ${Math.round(Number(bearing))}°` : ""}</span>
       <span>Updated ${escapeHtml(updated)}</span>
     </div>
   `;

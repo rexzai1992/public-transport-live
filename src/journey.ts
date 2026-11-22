@@ -384,8 +384,33 @@ export function networkClock(network: Network, now: Date = new Date()): Malaysia
   return serviceClock(network.timeZone, now);
 }
 
+/* The key carries the service date, so every day used to add a whole new
+   network (~19k stops) while yesterday's stayed in memory for good — and any
+   ?feeds= combination added another. Expired networks go, and the cache is
+   capped; the oldest entry leaves first (Map keeps insertion order). */
+const NETWORK_CACHE_LIMIT = 6;
+
+function rememberNetwork(cacheKey: string, network: Network): void {
+  const now = Date.now();
+  for (const [key, entry] of networkCache) {
+    if (now - entry.builtAt >= NETWORK_TTL_MS) networkCache.delete(key);
+  }
+  networkCache.delete(cacheKey);
+  while (networkCache.size >= NETWORK_CACHE_LIMIT) {
+    const oldest = networkCache.keys().next().value;
+    if (oldest === undefined) break;
+    networkCache.delete(oldest);
+  }
+  networkCache.set(cacheKey, network);
+}
+
+export function networkCacheSize(): number {
+  return networkCache.size;
+}
+
 export async function getNetwork(requested: FeedId[]): Promise<Network> {
-  const { feeds: feedIds, timeZone } = sameClockFeeds(requested, new Date());
+  // ?feeds=a,a,b is the same network as a,b.
+  const { feeds: feedIds, timeZone } = sameClockFeeds([...new Set(requested)], new Date());
   const clock = serviceClock(timeZone);
   const cacheKey = `${[...feedIds].sort().join(",")}|${timeZone}|${clock.date}`;
   const cached = networkCache.get(cacheKey);
@@ -400,7 +425,7 @@ export async function getNetwork(requested: FeedId[]): Promise<Network> {
 
   const build = buildNetwork(feedIds, clock, timeZone)
     .then((network) => {
-      networkCache.set(cacheKey, network);
+      rememberNetwork(cacheKey, network);
       return network;
     })
     .finally(() => {

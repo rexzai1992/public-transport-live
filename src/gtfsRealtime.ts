@@ -75,8 +75,13 @@ export async function getVehiclePositions(
         routeId: routeId || undefined,
         tripId: tripId || undefined,
         stopId: vehicle.stopId || undefined,
-        bearing: normalizeNumber(vehicle.position?.bearing),
-        speed: speedToMpsForFeed(feedId, normalizeNumber(vehicle.position?.speed)),
+        // Absent, not 0 (due north): Toei trains publish no bearing.
+        bearing: hasOwn(vehicle.position, "bearing") ? normalizeNumber(vehicle.position?.bearing) : undefined,
+        /* protobuf reads an absent speed as 0; a feed that publishes no speed
+           (Nagano) must not show every bus as standing still. */
+        speed: hasOwn(vehicle.position, "speed")
+          ? speedToMpsForFeed(feedId, normalizeNumber(vehicle.position?.speed))
+          : undefined,
         timestamp: timestampSeconds > 0 ? new Date(timestampSeconds * 1000).toISOString() : undefined,
         position: {
           lat: Number(vehicle.position!.latitude),
@@ -94,6 +99,10 @@ export async function getVehiclePositions(
   });
 
   return vehicles;
+}
+
+function hasOwn(value: object | null | undefined, key: string): boolean {
+  return value != null && Object.prototype.hasOwnProperty.call(value, key);
 }
 
 function normalizeNumber(value: number | null | undefined): number | undefined {
