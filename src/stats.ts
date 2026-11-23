@@ -23,6 +23,20 @@ type DayStats = {
   s30: number;
   s3m: number;
   s10m: number;
+  /** HTML page requests (app shell, route, journey and guide-hub pages),
+      and the part of them sent by a known crawler or script. */
+  pageViews: number;
+  botViews: number;
+  /** Taps on the "Chat on WhatsApp" feedback button. */
+  waTaps: number;
+};
+
+/** Per-day breakdowns behind the admin filters. Labels and counts only. */
+type DayDetail = {
+  geo: Record<string, number>;
+  routes: Record<string, number>;
+  guide: Record<string, number>;
+  bots: Record<string, number>;
 };
 
 type Stats = {
@@ -45,19 +59,23 @@ type Stats = {
   apkDevices: number;
   /** Views per guide page, capped like the routes table. */
   guidePages: Record<string, number>;
+  /** Same keys as `days`; started 2026-11-23, so older days have none. */
+  dayDetail: Record<string, DayDetail>;
+  /** Admin switch: true hides the WhatsApp button until switched back on. */
+  contactOff: boolean;
 };
 
 const DATA_DIR = new URL("../data/", import.meta.url);
 const STATS_FILE = new URL("../data/stats.json", import.meta.url);
 const LEGACY_VISITS_FILE = new URL("../data/visits.json", import.meta.url);
 
-const EMPTY_DAY: DayStats = { visits: 0, api: 0, routeViews: 0, journeys: 0, nearby: 0, flights: 0, activeSec: 0, s30: 0, s3m: 0, s10m: 0, pwa: 0, apk: 0, guideViews: 0, fromGuide: 0 };
+const EMPTY_DAY: DayStats = { visits: 0, api: 0, routeViews: 0, journeys: 0, nearby: 0, flights: 0, activeSec: 0, s30: 0, s3m: 0, s10m: 0, pwa: 0, apk: 0, guideViews: 0, fromGuide: 0, pageViews: 0, botViews: 0, waTaps: 0 };
 
 function load(): Stats {
   try {
     const parsed = JSON.parse(readFileSync(STATS_FILE, "utf-8")) as Stats;
     if (parsed && typeof parsed.visits === "number") {
-      return { ...parsed, days: parsed.days ?? {}, routes: parsed.routes ?? {}, routeNames: parsed.routeNames ?? {}, feedback: parsed.feedback ?? [], pwaInstalls: parsed.pwaInstalls ?? 0, pwaDevices: parsed.pwaDevices ?? 0, apkDevices: parsed.apkDevices ?? 0, guidePages: parsed.guidePages ?? {}, geo: parsed.geo ?? {} };
+      return { ...parsed, days: parsed.days ?? {}, routes: parsed.routes ?? {}, routeNames: parsed.routeNames ?? {}, feedback: parsed.feedback ?? [], pwaInstalls: parsed.pwaInstalls ?? 0, pwaDevices: parsed.pwaDevices ?? 0, apkDevices: parsed.apkDevices ?? 0, guidePages: parsed.guidePages ?? {}, geo: parsed.geo ?? {}, dayDetail: parsed.dayDetail ?? {}, contactOff: parsed.contactOff ?? false };
     }
   } catch {
     /* first run, or the file is gone */
@@ -80,7 +98,9 @@ function load(): Stats {
     pwaDevices: 0,
     apkDevices: 0,
     guidePages: {},
-    geo: {}
+    geo: {},
+    dayDetail: {},
+    contactOff: false
   };
 }
 
@@ -119,6 +139,9 @@ function day(): DayStats {
     entry.apk ??= 0;
     entry.guideViews ??= 0;
     entry.fromGuide ??= 0;
+    entry.pageViews ??= 0;
+    entry.botViews ??= 0;
+    entry.waTaps ??= 0;
   }
   if (!entry) {
     entry = { ...EMPTY_DAY };
@@ -126,10 +149,66 @@ function day(): DayStats {
     // Keep two months of days; the totals carry the rest.
     const keys = Object.keys(stats.days).sort();
     while (keys.length > 62) {
-      delete stats.days[keys.shift()!];
+      const old = keys.shift()!;
+      delete stats.days[old];
+      delete stats.dayDetail[old];
     }
   }
   return entry;
+}
+
+/* One day's breakdown table. Each is capped so a crawler walking every
+   route page cannot grow the file without bound. */
+const DETAIL_CAP = 150;
+
+function bumpDetail(table: keyof DayDetail, label: string): void {
+  const key = today();
+  const detail = (stats.dayDetail[key] ??= { geo: {}, routes: {}, guide: {}, bots: {} });
+  const counts = detail[table];
+  if (counts[label] === undefined && Object.keys(counts).length >= DETAIL_CAP) return;
+  counts[label] = (counts[label] ?? 0) + 1;
+}
+
+/* Known crawlers and scripts by user agent. Anything else counts as a
+   person: a browser that hides what it is cannot be told apart here, which
+   is why the dashboard also shows how many visits ran the app's script. */
+const BOT_AGENTS: [RegExp, string][] = [
+  [/googlebot|google-inspectiontool|storebot-google|adsbot-google|mediapartners-google/i, "Google"],
+  [/bingbot|bingpreview|msnbot/i, "Bing"],
+  [/gptbot|chatgpt-user|oai-searchbot/i, "OpenAI"],
+  [/claudebot|claude-user|claude-searchbot|anthropic-ai/i, "Anthropic"],
+  [/perplexitybot|perplexity-user/i, "Perplexity"],
+  [/bytespider|tiktokspider/i, "ByteDance"],
+  [/applebot/i, "Apple"],
+  [/yandex/i, "Yandex"],
+  [/baiduspider/i, "Baidu"],
+  [/duckduckbot|duckassistbot/i, "DuckDuckGo"],
+  [/petalbot/i, "Petal"],
+  [/ahrefsbot|semrushbot|mj12bot|dotbot|dataforseobot|serpstatbot|blexbot/i, "SEO crawler"],
+  [/facebookexternalhit|meta-externalagent|facebookbot|twitterbot|slackbot|discordbot|telegrambot|whatsapp|linkedinbot/i, "Link preview"],
+  [/headlesschrome|phantomjs|puppeteer|playwright|selenium/i, "Headless browser"],
+  [/curl|wget|python|go-http|okhttp|java\/|scrapy|axios|node-fetch|httpclient|libwww|zgrab|masscan|censys|nmap|nuclei/i, "Script"],
+  [/bot|crawl|spider|slurp|scan|monitor|uptime|preview|fetch/i, "Other bot"]
+];
+
+export function botName(userAgent: string | undefined): string | null {
+  const ua = String(userAgent ?? "").trim();
+  if (!ua) return "No user agent";
+  for (const [pattern, name] of BOT_AGENTS) {
+    if (pattern.test(ua)) return name;
+  }
+  return null;
+}
+
+export function bumpPageView(userAgent: string | undefined): void {
+  const entry = day();
+  entry.pageViews += 1;
+  const bot = botName(userAgent);
+  if (bot) {
+    entry.botViews += 1;
+    bumpDetail("bots", bot);
+  }
+  persist();
 }
 
 export function bumpVisit(src?: string): number {
@@ -161,6 +240,7 @@ export function bumpGeo(country: string, region: string): void {
   else if (country) label = country;
   else label = "Unknown";
   stats.geo[label] = (stats.geo[label] ?? 0) + 1;
+  bumpDetail("geo", label);
   const entries = Object.entries(stats.geo);
   if (entries.length > 300) {
     entries.sort((a, b) => b[1] - a[1]);
@@ -172,6 +252,7 @@ export function bumpGeo(country: string, region: string): void {
 export function bumpGuideView(page: string): void {
   day().guideViews += 1;
   stats.guidePages[page] = (stats.guidePages[page] ?? 0) + 1;
+  bumpDetail("guide", page);
   const entries = Object.entries(stats.guidePages);
   if (entries.length > 200) {
     entries.sort((a, b) => b[1] - a[1]);
@@ -216,6 +297,7 @@ export function bumpTier(tier: "30s" | "3m" | "10m"): void {
 
 export function bumpRoute(key: string, name?: string): void {
   stats.routes[key] = (stats.routes[key] ?? 0) + 1;
+  bumpDetail("routes", key);
   if (name) {
     stats.routeNames[key] = name;
   }
@@ -229,6 +311,24 @@ export function bumpRoute(key: string, name?: string): void {
       if (!kept.has(staleKey)) delete stats.routeNames[staleKey];
     }
   }
+  persist();
+}
+
+/* WhatsApp feedback button. It switches itself off for the rest of the day
+   once `dailyLimit` people have tapped it, and the admin can switch it off
+   outright; either way the app falls back to the in-app feedback form. */
+export function contactState(dailyLimit: number): { enabled: boolean; tapsToday: number; manualOff: boolean; limit: number } {
+  const tapsToday = stats.days[today()]?.waTaps ?? 0;
+  return { enabled: !stats.contactOff && tapsToday < dailyLimit, tapsToday, manualOff: stats.contactOff, limit: dailyLimit };
+}
+
+export function bumpWaTap(): void {
+  day().waTaps += 1;
+  persist();
+}
+
+export function setContactOff(off: boolean): void {
+  stats.contactOff = off;
   persist();
 }
 
@@ -261,9 +361,16 @@ export function getStats() {
     pwaInstalls: stats.pwaInstalls,
     geo: Object.entries(stats.geo).sort((a, b) => b[1] - a[1]).slice(0, 20),
     guidePages: Object.entries(stats.guidePages).sort((a, b) => b[1] - a[1]).slice(0, 12),
+    // Everything the dashboard filters on: all-time tables, per-day detail.
+    allRoutes: stats.routes,
+    routeNames: stats.routeNames,
+    allGeo: stats.geo,
+    allGuidePages: stats.guidePages,
+    dayDetail: stats.dayDetail,
     pwaDevices: stats.pwaDevices,
     apkDevices: stats.apkDevices,
     feedback: stats.feedback.slice(-40).reverse(),
+    allFeedback: stats.feedback.slice().reverse(),
     feedbackAvg: stats.feedback.length
       ? Math.round((stats.feedback.reduce((sum, f) => sum + f.stars, 0) / stats.feedback.length) * 10) / 10
       : null,

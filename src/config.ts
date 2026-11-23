@@ -149,6 +149,12 @@ export function feedDefinition(id: FeedId): FeedDefinition {
   return FEEDS[id];
 }
 
+/* WhatsApp number for feedback (country code, digits only) and how many taps
+   a day it takes before the button steps aside. Both overridable in .env. */
+export const CONTACT_WHATSAPP = (process.env.CONTACT_WHATSAPP ?? "601116366799").replace(/\D/g, "");
+export const WHATSAPP_DAILY_LIMIT = Math.max(1, Number(process.env.WHATSAPP_DAILY_LIMIT) || 25);
+export const WHATSAPP_PREFILL = "Hi, I'm from Public Transport Live web. I want to ";
+
 export const STATIC_GTFS_TTL_MS = 24 * 60 * 60 * 1000;
 export const REALTIME_GTFS_TTL_MS = 25 * 1000;
 export const REQUEST_TIMEOUT_MS = 15 * 1000;

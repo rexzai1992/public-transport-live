@@ -9,6 +9,8 @@ import { timingSafeEqual } from "node:crypto";
 import { UpstreamError } from "./http.js";
 import { FEEDS, FEED_IDS, type FeedId } from "./config.js";
 import { getVehiclePositions } from "./gtfsRealtime.js";
+import { bumpPageView, setContactOff } from "./stats.js";
+import { ADMIN_HTML } from "./adminPage.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
@@ -110,6 +112,21 @@ app.use((req, res, next) => {
   next();
 });
 
+/* Page views, split into known crawlers/scripts and everything else, so the
+   admin panel can say how much of the traffic is people. Only the user
+   agent's category is counted; nothing about the visitor is stored. */
+const COUNTED_PAGES = /^\/(?:$|routes$|route\/|go\/|faq$)/;
+app.use((req, _res, next) => {
+  if (req.method === "GET" && COUNTED_PAGES.test(req.path)) {
+    try {
+      bumpPageView(req.get("user-agent"));
+    } catch {
+      /* stats are best-effort */
+    }
+  }
+  next();
+});
+
 /* Admin panel: aggregate usage numbers behind Basic auth. Off entirely (404)
    until ADMIN_PASS is set, so a forgotten env var fails closed, not open. */
 function requireAdmin(req: express.Request, res: express.Response): boolean {
@@ -203,224 +220,19 @@ app.get("/my-admin/push", async (req, res) => {
   }
 });
 
+/* Switch the WhatsApp feedback button off (or back on) for everyone. */
+app.get("/my-admin/contact", (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  res.setHeader("Cache-Control", "no-store");
+  if (req.query.off === "1" || req.query.off === "0") setContactOff(req.query.off === "1");
+  res.json(adminStats().contact);
+});
+
 app.get("/my-admin", (req, res) => {
   if (!requireAdmin(req, res)) return;
   res.setHeader("Cache-Control", "no-store");
   res.type("html").send(ADMIN_HTML);
 });
-
-const ADMIN_HTML = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PT Live \u2014 Admin</title>
-<style>
-:root { --bg:#f5f6f8; --card:#fff; --ink:#16202c; --ink2:#5b6b7d; --rule:#e3e8ee;
-  --line:#2563eb; --line2:#0ea5e9; --good:#16a34a; --warn:#d97706; --bad:#dc2626; }
-@media (prefers-color-scheme: dark){ :root { --bg:#0a1018; --card:#111825; --ink:#e8f0fa; --ink2:#a9c1dd; --rule:#22304a;
-  --line:#7cc4ff; --line2:#5eead4; --good:#4ade80; --warn:#fbbf24; --bad:#f87171; } }
-*{box-sizing:border-box} body{background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif;margin:0;padding:24px;max-width:980px;margin-inline:auto}
-h1{font-size:20px;margin:0 0 4px} .sub{color:var(--ink2);font-size:12.5px;margin:0 0 20px}
-h2{font-size:14px;margin:24px 0 10px}
-.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
-.card{background:var(--card);border:1px solid var(--rule);border-radius:12px;padding:13px 15px}
-.card b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
-.card span{color:var(--ink2);font-size:11.5px}
-.panel{background:var(--card);border:1px solid var(--rule);border-radius:12px;padding:16px}
-svg text{fill:var(--ink2);font:10.5px system-ui}
-.gauge{margin:10px 0 2px}
-.gauge .glabel{display:flex;font-size:12.5px;justify-content:space-between;margin-bottom:5px}
-.gauge .glabel b{font-variant-numeric:tabular-nums}
-.gtrack{background:linear-gradient(to right,
-    color-mix(in srgb,var(--good) 22%, transparent) 0 70%,
-    color-mix(in srgb,var(--warn) 30%, transparent) 70% 85%,
-    color-mix(in srgb,var(--bad) 30%, transparent) 85% 100%);
-  border:1px solid var(--rule);border-radius:99px;height:14px;overflow:hidden;position:relative}
-.gfill{border-radius:99px;height:100%;transition:width .4s}
-.gfill.ok{background:var(--good)} .gfill.warn{background:var(--warn)} .gfill.bad{background:var(--bad)}
-.zones{color:var(--ink2);display:flex;font-size:10.5px;justify-content:space-between;margin-top:3px}
-table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--rule);border-radius:12px;overflow:hidden}
-td,th{border-top:1px solid var(--rule);font-size:13px;padding:8px 14px;text-align:left}
-th{border:0;color:var(--ink2);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
-td:last-child{font-variant-numeric:tabular-nums;text-align:right}
-.legend{color:var(--ink2);font-size:11.5px;margin:6px 2px 0}
-.legend i{border-radius:2px;display:inline-block;height:3px;margin:0 5px 3px 12px;width:18px;vertical-align:middle}
-.rangebar{align-items:center;display:flex;justify-content:space-between;margin:24px 0 12px}
-.seg{background:var(--card);border:1px solid var(--rule);border-radius:10px;display:flex;gap:2px;padding:3px}
-.seg button{background:transparent;border:0;border-radius:7px;color:var(--ink2);cursor:pointer;font:600 13px system-ui;padding:6px 16px}
-.seg button.on{background:var(--bar);color:#fff}
-.card b{background:linear-gradient(180deg,var(--ink),var(--ink));-webkit-background-clip:text}
-.card.accent b{color:var(--bar)}
-</style></head><body>
-<h1>Public Transport Live</h1><p class="sub" id="sub">Loading\u2026</p>
-
-<h2>System health</h2>
-<div class="panel" id="health"></div>
-
-<div class="rangebar">
-  <h2 style="margin:0;border:0;padding:0">Live feed API check</h2>
-  <button id="apiCheck" style="background:var(--line);border:0;border-radius:8px;color:#fff;cursor:pointer;font:inherit;font-weight:600;padding:8px 14px">Check now</button>
-</div>
-<div class="panel" id="apiHealth"><span style="color:var(--ink2)">Run a check to test upstream connections.</span></div>
-
-<div class="rangebar">
-  <h2 id="rangeTitle" style="margin:0;border:0;padding:0">Today</h2>
-  <div class="seg" id="seg">
-    <button data-n="1" class="on">Day</button>
-    <button data-n="7">Week</button>
-    <button data-n="30">Month</button>
-  </div>
-</div>
-<div class="grid" id="cards"></div>
-
-<h2 id="chartTitle">Trend</h2>
-<div class="panel"><div id="chart"></div>
-<div class="legend"><i style="background:var(--line)"></i>visits <i style="background:var(--line2)"></i>minutes used</div></div>
-
-<h2>All-time</h2>
-<div class="grid" id="lifetime"></div>
-
-<h2 id=fbh>Feedback</h2>
-<table id="fb"><tr><th>When (MYT)</th><th>Stars</th><th>Suggestion</th></tr></table>
-
-<h2>Send announcement</h2>
-<div class="panel">
-  <input id="pt" placeholder="Title (e.g. Service update)" maxlength="80" style="width:100%;margin-bottom:8px;padding:9px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--card);color:var(--ink);font:inherit">
-  <textarea id="pb" placeholder="Message to all push devices…" maxlength="300" rows="2" style="width:100%;padding:9px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--card);color:var(--ink);font:inherit"></textarea>
-  <button id="ps" style="margin-top:8px;background:var(--bar);border:0;border-radius:8px;color:#fff;cursor:pointer;font:inherit;font-weight:600;padding:9px 18px">Send to all devices</button>
-  <span id="pr" style="margin-left:10px;color:var(--ink2);font-size:12.5px"></span>
-</div>
-<script>
-function apiStatusLabel(status){
-  return ({live:"Live", "connected-empty":"Connected, no vehicles", unavailable:"Unavailable",
-    "not-configured":"No live feed", configured:"Configured", "missing-key":"Missing API key"})[status]||status;
-}
-async function runApiCheck(){
-  const button=document.getElementById("apiCheck"),panel=document.getElementById("apiHealth");
-  button.disabled=true; button.textContent="Checking…";
-  panel.innerHTML="<span style=color:var(--ink2)>Contacting live-feed providers…</span>";
-  try{
-    const response=await fetch("/my-admin/api-check");
-    const data=await response.json();
-    if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
-    const rows=data.feeds.map((feed)=>{
-      const colour=feed.status==="live"?"var(--good)":feed.status==="connected-empty"||feed.status==="configured"||feed.status==="not-configured"?"var(--warn)":"var(--bad)";
-      const detail=feed.error||feed.note||(feed.newestTimestamp?"Newest: "+new Date(feed.newestTimestamp).toLocaleString():"");
-      return "<tr><td><b>"+feed.label+"</b><br><small style=color:var(--ink2)>"+feed.id+"</small></td><td style='color:"+colour+"'>"+apiStatusLabel(feed.status)+"</td><td>"+feed.vehicles+"</td><td>"+feed.latencyMs+" ms"+(detail?"<br><small style=color:var(--ink2)>"+detail+"</small>":"")+"</td></tr>";
-    }).join("");
-    panel.innerHTML="<div style='color:var(--ink2);font-size:12px;margin-bottom:8px'>Checked "+new Date(data.checkedAt).toLocaleString()+"</div><table><tr><th>Feed</th><th>Status</th><th>Vehicles</th><th>Response</th></tr>"+rows+"</table>";
-  }catch(error){panel.innerHTML="<span style=color:var(--bad)>Check failed: "+error.message+"</span>";}
-  finally{button.disabled=false;button.textContent="Check now";}
-}
-document.getElementById("apiCheck").addEventListener("click",runApiCheck);
-runApiCheck();
-
-document.getElementById("ps").addEventListener("click",async()=>{
-  const t=document.getElementById("pt").value.trim(),b=document.getElementById("pb").value.trim();
-  if(!t||!b){document.getElementById("pr").textContent="title + message needed";return;}
-  document.getElementById("pr").textContent="sending…";
-  try{const r=await fetch("/my-admin/push?title="+encodeURIComponent(t)+"&body="+encodeURIComponent(b));const j=await r.json();
-    document.getElementById("pr").textContent=r.ok?("sent to "+j.sent+", failed "+j.failed):("error: "+(j.error||r.status));
-    if(r.ok){document.getElementById("pt").value="";document.getElementById("pb").value="";}
-  }catch(e){document.getElementById("pr").textContent="failed";}
-});
-</script>
-
-<h2>Where visitors are</h2>
-<table id="geo"><tr><th>Location</th><th>Visits</th></tr></table>
-
-<h2>Guide pages — most read</h2>
-<table id="gp"><tr><th>Page</th><th>Views</th></tr></table>
-
-<h2>Most opened routes</h2>
-<table id="routes"><tr><th>Route</th><th>Opens</th></tr></table>
-
-<script>
-function gauge(label, value, max, unit, note){
-  const pct=Math.min(100, value/max*100);
-  const cls=pct>=85?"bad":pct>=70?"warn":"ok";
-  return "<div class=gauge><div class=glabel><span>"+label+"</span><b>"+value.toLocaleString()+" / "+max.toLocaleString()+" "+unit+"</b></div>"+
-    "<div class=gtrack><div class='gfill "+cls+"' style='width:"+pct.toFixed(1)+"%'></div></div>"+
-    "<div class=zones><span>ok</span><span>warn \u2265 70%</span><span>"+note+"</span></div></div>";
-}
-
-function chart(days){
-  const W=900,H=220,P={l:44,r:14,t:12,b:26};
-  const iw=W-P.l-P.r, ih=H-P.t-P.b;
-  const vis=days.map(([,v])=>v.visits||0);
-  const min=days.map(([,v])=>Math.round((v.activeSec||0)/60));
-  const maxY=Math.max(4,...vis,...min);
-  const step=Math.ceil(maxY/4);
-  const x=(i)=>P.l+(days.length<2?iw/2:i*(iw/(days.length-1)));
-  const y=(v)=>P.t+ih-(v/(step*4))*ih;
-  const path=(arr)=>arr.map((v,i)=>(i?"L":"M")+x(i).toFixed(1)+" "+y(v).toFixed(1)).join(" ");
-  let g="";
-  for(let t=0;t<=4;t++){const yy=y(step*t);
-    g+="<line x1="+P.l+" y1="+yy+" x2="+(W-P.r)+" y2="+yy+" stroke=var(--rule) stroke-width=1 />"+
-       "<text x="+(P.l-8)+" y="+(yy+3.5)+" text-anchor=end>"+(step*t)+"</text>";}
-  const lx=Math.max(1,Math.floor(days.length/6));
-  days.forEach(([k],i)=>{ if(i%lx===0||i===days.length-1)
-    g+="<text x="+x(i)+" y="+(H-8)+" text-anchor=middle>"+k.slice(5)+"</text>";});
-  const dots=(arr,col)=>arr.map((v,i)=>"<circle cx="+x(i).toFixed(1)+" cy="+y(v).toFixed(1)+" r=2.6 fill="+col+"><title>"+days[i][0].slice(5)+": "+v+"</title></circle>").join("");
-  return "<svg viewBox='0 0 "+W+" "+H+"' style='width:100%;height:auto'>"+g+
-    "<path d='"+path(vis)+"' fill=none stroke=var(--line) stroke-width=2.2 />"+
-    "<path d='"+path(min)+"' fill=none stroke=var(--line2) stroke-width=2 stroke-dasharray='5 4' />"+
-    dots(vis,"var(--line)")+dots(min,"var(--line2)")+"</svg>";
-}
-
-let DATA=null;
-const FIELDS=["visits","activeSec","s30","s3m","s10m","api","routeViews","journeys","nearby","flights","pwa","apk","guideViews","fromGuide"];
-function sumRange(daysArr,n){
-  const slice=daysArr.slice(-n);
-  const a={}; FIELDS.forEach(f=>a[f]=0);
-  slice.forEach(([,v])=>FIELDS.forEach(f=>a[f]+=(v[f]||0)));
-  return a;
-}
-function renderRange(n){
-  const d=DATA;
-  const daysArr=Object.entries(d.days).sort((a,b)=>a[0]<b[0]?-1:1);
-  const a=sumRange(daysArr,n);
-  const label=n===1?"Today":n===7?"This week":"This month";
-  document.getElementById("rangeTitle").textContent=label;
-  document.getElementById("chartTitle").textContent="Trend \u2014 last "+Math.max(n,7)+" days";
-  const mins=Math.round(a.activeSec/60);
-  const avg=a.visits?Math.round(a.activeSec/a.visits):0;
-  const browser=Math.max(0,a.visits-a.pwa-a.apk);
-  const cards=[["Visits",a.visits,1],["Time used",mins+" min",1],["Avg / visit",avg+" s",0],
-    ["Stayed 30s+",a.s30,0],["Used 3min+",a.s3m,0],["Used 10min+",a.s10m,0],
-    ["Routes opened",a.routeViews,0],["Journeys",a.journeys,0],["Nearby",a.nearby,0],["Flights",a.flights,0],
-    ["Guide views",a.guideViews,0],["From guide \u2192 app",a.fromGuide,1],
-    ["Browser visits",browser,0],["PWA visits",a.pwa,0],["APK visits",a.apk,0],["API calls",a.api,0]];
-  document.getElementById("cards").innerHTML=cards.map(([k,v,acc])=>"<div class='card"+(acc?" accent":"")+"'><b>"+(typeof v==="number"?v.toLocaleString():v)+"</b><span>"+k+"</span></div>").join("");
-  const chartDays=daysArr.slice(-Math.max(n,7));
-  document.getElementById("chart").innerHTML=chartDays.length?chart(chartDays):"<span style=color:var(--ink2);font-size:12px>no days yet</span>";
-}
-fetch("/my-admin/data").then((r)=>r.json()).then((d)=>{
-  DATA=d;
-  const t=d.today;
-  document.getElementById("sub").textContent=
-    "tracking since "+d.startedTracking+" \u00b7 uptime "+Math.floor(d.uptimeSeconds/3600)+"h "+Math.floor(d.uptimeSeconds%3600/60)+"m";
-  document.getElementById("health").innerHTML=
-    gauge("Memory (RSS)", d.memoryMb, d.memoryLimitMb, "MB", "pm2 restarts at 100%")+
-    gauge("API calls today", t.api||0, d.apiSoftBudget, "calls", "soft budget");
-  const life=[["Total visits",d.visits],["PWA devices",d.pwaDevices||0],["APK devices",d.apkDevices||0],
-    ["PWA installs seen",d.pwaInstalls||0],["Push devices (app)",d.pushDevices||0],["Push devices (web)",d.webPushDevices||0]];
-  document.getElementById("lifetime").innerHTML=life.map(([k,v])=>"<div class=card><b>"+v.toLocaleString()+"</b><span>"+k+"</span></div>").join("");
-  document.getElementById("seg").addEventListener("click",(e)=>{
-    const btn=e.target.closest("button[data-n]"); if(!btn)return;
-    document.querySelectorAll("#seg button").forEach(b=>b.classList.toggle("on",b===btn));
-    renderRange(Number(btn.dataset.n));
-  });
-  renderRange(1);
-  document.getElementById("fbh").textContent="Feedback"+(d.feedbackCount?" \u2014 "+d.feedbackAvg+"\u2605 avg \u00b7 "+d.feedbackCount+" total":"");
-  document.getElementById("fb").insertAdjacentHTML("beforeend",
-    (d.feedback||[]).map((f)=>"<tr><td>"+f.at+"</td><td>"+"\u2605".repeat(f.stars)+"</td><td>"+(f.msg?f.msg.replace(/[<>&]/g,(c)=>({"<":"&lt;",">":"&gt;","&":"&amp;"}[c])):"\u2014")+"</td></tr>").join("")||"<tr><td colspan=3>none yet</td></tr>");
-  document.getElementById("geo").insertAdjacentHTML("beforeend",
-    (d.geo||[]).map((g)=>"<tr><td>"+g[0]+"</td><td>"+g[1]+"</td></tr>").join("")||"<tr><td colspan=2>none yet</td></tr>");
-  document.getElementById("gp").insertAdjacentHTML("beforeend",
-    (d.guidePages||[]).map((g)=>"<tr><td>"+g[0]+"</td><td>"+g[1]+"</td></tr>").join("")||"<tr><td colspan=2>none yet</td></tr>");
-  document.getElementById("routes").insertAdjacentHTML("beforeend",
-    d.topRoutes.map((r)=>"<tr><td title='"+r.key+"'>"+(r.name||r.key)+"</td><td>"+r.count+"</td></tr>").join("")||"<tr><td colspan=2>none yet</td></tr>");
-});
-</script></body></html>`;
 
 /* Route landing pages + dynamic sitemap, registered before the static dir so
    /sitemap.xml here beats the old hand-written file. */

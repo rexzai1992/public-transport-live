@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Router } from "express";
-import { type FeedId, FEED_IDS, FEEDS, feedDefinition } from "./config.js";
+import { type FeedId, FEED_IDS, FEEDS, feedDefinition, CONTACT_WHATSAPP, WHATSAPP_DAILY_LIMIT, WHATSAPP_PREFILL } from "./config.js";
 import { buildStopEtas, buildPassedTrips } from "./eta.js";
 import { buildRouteMapGeoJson } from "./geojson.js";
 import { getVehiclePositions, hasRealtime } from "./gtfsRealtime.js";
@@ -23,7 +23,7 @@ import { getAircraft, getFlightRoute, findFlight } from "./flights.js";
 import { getKlAlerts } from "./mtrec.js";
 import { registerToken, unregisterToken, pushToAll, tokenCount } from "./push.js";
 import { subscribeWeb, unsubscribeWeb, pushWebAll, webSubCount } from "./webpush.js";
-import { bumpVisit, bumpApi, bumpDay, bumpRoute, bumpActive, bumpTier, addFeedback, bumpInstall, bumpDevice, bumpGuideView, bumpFromGuide, bumpGeo, visitTotal, getStats } from "./stats.js";
+import { bumpVisit, bumpApi, bumpDay, bumpRoute, bumpActive, bumpTier, addFeedback, bumpInstall, bumpDevice, bumpGuideView, bumpFromGuide, bumpGeo, visitTotal, getStats, contactState, bumpWaTap } from "./stats.js";
 import geoip from "geoip-lite";
 import {
   categoryParamSchema,
@@ -500,7 +500,7 @@ apiRouter.get("/rapid-bus/sg-rail/crowd", async (req, res, next) => {
 
 /* Visitor counter and usage stats — aggregate numbers only, see stats.ts. */
 export function adminStats() {
-  return { ...getStats(), pushDevices: tokenCount(), webPushDevices: webSubCount() };
+  return { ...getStats(), pushDevices: tokenCount(), webPushDevices: webSubCount(), contact: contactState(WHATSAPP_DAILY_LIMIT) };
 }
 
 export async function sendAdminPush(title: string, body: string) {
@@ -614,6 +614,27 @@ apiRouter.get("/feedback", (req, res) => {
   } catch {
     res.status(400).json({ error: "stars 1-5, msg up to 500 chars" });
   }
+});
+
+/* Where the thank-you card sends people with a problem or an idea. The link
+   is built here so the number lives in one place and the card can be told
+   to fall back to the in-app form (daily limit reached, or switched off). */
+function whatsappLink(): string {
+  return `https://wa.me/${CONTACT_WHATSAPP}?text=${encodeURIComponent(WHATSAPP_PREFILL)}`;
+}
+
+apiRouter.get("/contact", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { enabled } = contactState(WHATSAPP_DAILY_LIMIT);
+  res.json(enabled ? { whatsapp: whatsappLink() } : { whatsapp: null });
+});
+
+/* Counted when tapped, before the browser leaves for WhatsApp. */
+apiRouter.get("/contact/tap", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const { enabled } = contactState(WHATSAPP_DAILY_LIMIT);
+  if (enabled) bumpWaTap();
+  res.json(enabled ? { whatsapp: whatsappLink() } : { whatsapp: null });
 });
 
 apiRouter.get("/stats", (_req, res) => {

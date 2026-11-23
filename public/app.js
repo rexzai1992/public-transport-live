@@ -5737,11 +5737,67 @@ ensureRouteIndex(bootRoute ? { thenSelect: bootRoute } : {});
 
   const eligible = () =>
     !store.getItem(K.done) &&
-    Number(store.getItem(K.sessions) || 0) >= 5 &&
+    Number(store.getItem(K.sessions) || 0) >= 3 &&
     Number(store.getItem(K.asks) || 0) < 3 &&
-    Number(store.getItem(K.sinceAsk) || 0) >= 5 &&
+    Number(store.getItem(K.sinceAsk) || 0) >= 3 &&
     Date.now() - Number(store.getItem(K.lastAsk) || 0) > 14 * 24 * 3600 * 1000 &&
     !state.journey.tracking;
+
+  /* The thank-you card: problems and ideas go straight to the developer on
+     WhatsApp, with the first words already typed. The server says whether
+     the button is on (it steps aside after a day's limit of taps, or when
+     switched off in /my-admin); if not, the in-app rating form below is used. */
+  async function showThanks() {
+    if (document.getElementById("rateCard")) return;
+    let link = null;
+    try {
+      link = (await getJson("/api/contact")).whatsapp;
+    } catch {
+      link = null;
+    }
+    if (!link) {
+      show();
+      return;
+    }
+    const card = document.createElement("div");
+    card.id = "rateCard";
+    card.className = "install-card rate-card";
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", "Thank you");
+    card.innerHTML = `
+      <button type="button" class="install-close" aria-label="Close">
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <div class="install-copy">
+        <strong>Thank you for using Public Transport Live \ud83d\ude4f</strong>
+        <span>Found a problem, or have an idea to make it better? Message me directly on WhatsApp \u2014 I read every one.</span>
+      </div>
+      <a class="install-go rate-wa" href="${escapeHtml(link)}" target="_blank" rel="noopener">Chat on WhatsApp</a>
+    `;
+    const close = () => {
+      card.classList.remove("show");
+      window.setTimeout(() => card.remove(), 250);
+    };
+    card.querySelector(".install-close").addEventListener("click", () => {
+      store.setItem(K.asks, String(Number(store.getItem(K.asks) || 0) + 1));
+      store.setItem(K.lastAsk, String(Date.now()));
+      store.setItem(K.sinceAsk, "0");
+      close();
+    });
+    card.querySelector(".rate-wa").addEventListener("click", () => {
+      store.setItem(K.done, "1");
+      // The link opens WhatsApp itself; the tap is only counted, on the way
+      // out, toward the day's limit (keepalive survives the page leaving).
+      try {
+        fetch(apiUrl("/api/contact/tap"), { keepalive: true, cache: "no-store" }).catch(() => {});
+      } catch {
+        /* counting is best-effort */
+      }
+      window.setTimeout(close, 300);
+    });
+    document.body.appendChild(card);
+    requestAnimationFrame(() => requestAnimationFrame(() => card.classList.add("show")));
+  }
 
   function show() {
     if (document.getElementById("rateCard")) return;
@@ -5809,7 +5865,7 @@ ensureRouteIndex(bootRoute ? { thenSelect: bootRoute } : {});
   }
 
   window.setTimeout(() => {
-    if (eligible()) show();
+    if (eligible()) showThanks();
   }, 30000);
 })();
 

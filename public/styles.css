@@ -4011,3 +4011,7 @@ html[data-theme="dark"] .sc-code { color: #ef7a6d; }
   letter-spacing: 0.08em; padding: 8px var(--sp-2) 2px; text-transform: uppercase;
 }
 .cap-src { font-weight: 500; letter-spacing: 0; text-transform: none; }
+
+/* Thank-you card: the WhatsApp button in WhatsApp's own green. */
+.rate-wa { background: #1fa855; color: #fff; }
+.rate-wa:hover { background: #198f48; }
