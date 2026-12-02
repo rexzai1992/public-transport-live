@@ -2186,6 +2186,30 @@ body.mode-rail .legend-rail {
   font-size: 11px;
 }
 
+.itin-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: -4px;
+}
+
+.itin-tag {
+  border: 1px solid var(--edge-strong);
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  padding: 3px 7px;
+}
+
+.itin.active .itin-tag:first-child {
+  background: var(--invert-bg);
+  border-color: var(--invert-bg);
+  color: var(--invert-ink);
+}
+
 .itin-lines {
   align-items: center;
   display: flex;

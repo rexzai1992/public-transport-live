@@ -4095,6 +4095,7 @@ function renderJourneyResults(data) {
     return;
   }
 
+  const tags = journeyTags(journeys);
   jpOutput.innerHTML = journeys
     .map((journey, index) => {
       // A compact chooser: the full itinerary lives in the timeline beside it.
@@ -4112,6 +4113,7 @@ function renderJourneyResults(data) {
             <span class="itin-time">${escapeHtml(journey.departure)} → ${escapeHtml(journey.arrival)}</span>
             <span class="itin-dur">${journey.totalMinutes} min</span>
           </div>
+          ${tags[index].length ? `<div class="itin-tags">${tags[index].map((tag) => `<span class="itin-tag">${tag}</span>`).join("")}</div>` : ""}
           <div class="itin-lines">${lines}</div>
           <div class="itin-meta">${journey.transfers} transfer${journey.transfers === 1 ? "" : "s"} · ${journey.walkMeters} m walking</div>
         </button>
@@ -4119,6 +4121,30 @@ function renderJourneyResults(data) {
     })
     .join("");
 
+}
+
+/* Why each option is on the list. The server returns them earliest arrival
+   first and keeps any slower option with fewer changes, so the first is the
+   fastest and the others earn a tag only by beating it on something.
+   Walking counts only when it saves 200 m or more. */
+function journeyTags(journeys) {
+  const tags = journeys.map(() => []);
+  if (journeys.length < 2) return tags;
+  const fastest = journeys[0];
+  tags[0].push("Fastest");
+
+  const fewest = Math.min(...journeys.map((journey) => journey.transfers));
+  if (fewest < fastest.transfers) {
+    const index = journeys.findIndex((journey) => journey.transfers === fewest);
+    tags[index].push(fewest === 0 ? "No changes" : "Fewer changes");
+  }
+
+  const leastWalk = Math.min(...journeys.map((journey) => journey.walkMeters));
+  if (fastest.walkMeters - leastWalk >= 200) {
+    const index = journeys.findIndex((journey) => journey.walkMeters === leastWalk);
+    tags[index].push("Less walking");
+  }
+  return tags;
 }
 
 /** The stop the traveller must get off at — the end of the last ride. */

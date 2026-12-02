@@ -22,7 +22,13 @@ const MAX_ORIGIN_WALK_M = 1200;
 const MAX_TRANSFER_WALK_M = 400;
 /** Minutes added to any interchange for platform changes and boarding. */
 const TRANSFER_PENALTY_MIN = 3;
+/** Minimum time to change vehicles at the SAME stop or platform. Without it
+    the planner offered "arrive 08:14, board 08:14" connections that a few
+    seconds of delay break. Walked transfers already carry the penalty above. */
+const SAME_STOP_CHANGE_MIN = 2;
 const MAX_ROUNDS = 4; // up to 3 transfers
+/** Alternatives arriving more than this after the fastest are not kept. */
+const ALTERNATIVE_SLACK_MIN = 30;
 const NETWORK_TTL_MS = 6 * 60 * 60 * 1000;
 
 export type StopRef = {
@@ -492,15 +498,36 @@ export type PlanRequest = {
   maxResults?: number;
 };
 
+/* RAPTOR (Delling, Pajor & Werneck, 2012), one round per ride.
+
+   Round k holds the earliest arrival at each stop using at most k rides, so
+   every round's labels are kept, not just the overall best: the planner can
+   then offer the fastest trip AND any slower one with fewer changes, and each
+   itinerary is rebuilt from the round it belongs to.
+
+   Two things the earlier scan got wrong, both costing passengers real time:
+   it boarded each line at a single stop (the one reached first), so stops
+   before it were never ridden from, and a later stop where an EARLIER bus was
+   still catchable was never tried. Every stop along the line is now checked
+   for a better trip to hop onto, as RAPTOR specifies. */
 export async function planJourney(request: PlanRequest): Promise<{
   serviceDay: string;
   departAfter: string;
   journeys: Journey[];
 }> {
   const network = await getNetwork(request.feeds);
-  const clock = networkClock(network);
-  const departAfter = request.departAfter ?? clock.minutes;
+  return planOnNetwork(network, request, request.departAfter ?? networkClock(network).minutes);
+}
 
+/** A built network, for planning against a hand-made one in tests. */
+export type JourneyNetwork = Network;
+
+/** planJourney's work on an already-built network: pure, no I/O. */
+export function planOnNetwork(
+  network: Network,
+  request: PlanRequest,
+  departAfter: number
+): { serviceDay: string; departAfter: string; journeys: Journey[] } {
   // Where can we start, and where are we trying to end up?
   const origins = nearbyStops(network, request.from.lat, request.from.lon, MAX_ORIGIN_WALK_M);
   const targets = resolveTargets(network, request.to);
@@ -509,111 +536,216 @@ export async function planJourney(request: PlanRequest): Promise<{
     return { serviceDay: network.serviceDay, departAfter: formatMinutes(departAfter), journeys: [] };
   }
 
-  const best = new Map<string, Label>();
-  const rounds: Map<string, Label>[] = [];
+  const journeys = raptor(network, departAfter, origins, targets, request);
 
-  let current = new Map<string, Label>();
-  for (const origin of origins) {
-    const label: Label = {
-      time: departAfter + origin.minutes,
-      via: { kind: "walk", fromKey: "__origin__", meters: origin.meters, minutes: origin.minutes }
-    };
-    current.set(origin.stop.key, label);
-    /* best needs the same label, via and all: reconstruct() walks back through
-       best, and a bare { time } there dropped the opening walk from every
-       itinerary — "0 m walking", and a departure time that was really the
-       moment of boarding. */
-    best.set(origin.stop.key, label);
+  /* RAPTOR finds the earliest ARRIVAL, not the latest departure that still
+     makes it: two itineraries can reach the destination at 09:53, one leaving
+     at 08:00 and one at 08:02, and either may come out. Searching again from
+     just after the fastest one leaves finds the later-leaving equivalent when
+     there is one (a light range query; each pass costs a few milliseconds). */
+  const bestArrival = Math.min(...journeys.map((journey) => absTimes.get(journey)!.end));
+  for (let pass = 0; pass < 2 && Number.isFinite(bestArrival); pass++) {
+    const latestStart = Math.max(
+      ...journeys.filter((journey) => absTimes.get(journey)!.end === bestArrival).map((journey) => absTimes.get(journey)!.start)
+    );
+    const later = raptor(network, latestStart + 1, origins, targets, request);
+    if (!later.some((journey) => absTimes.get(journey)!.end === bestArrival)) break;
+    journeys.push(...later);
   }
-  rounds.push(current);
-
-  for (let round = 1; round < MAX_ROUNDS && current.size; round++) {
-    const improved = new Map<string, Label>();
-
-    // Ride every pattern reachable from the stops improved last round.
-    const boardable = new Map<number, { key: string; index: number; time: number }>();
-    for (const [key, label] of current) {
-      for (const patternIndex of network.patternsByStop.get(key) ?? []) {
-        const pattern = network.patterns[patternIndex];
-        const index = pattern.stopKeys.indexOf(key);
-        if (index < 0 || index === pattern.stopKeys.length - 1) {
-          continue;
-        }
-        const existing = boardable.get(patternIndex);
-        if (!existing || label.time < existing.time) {
-          boardable.set(patternIndex, { key, index, time: label.time });
-        }
-      }
-    }
-
-    for (const [patternIndex, board] of boardable) {
-      const pattern = network.patterns[patternIndex];
-      const tripIndex = earliestTrip(pattern, board.index, board.time);
-      if (tripIndex < 0) {
-        continue;
-      }
-      const trip = pattern.trips[tripIndex];
-      const boardTime = trip.start + trip.offsets[board.index];
-
-      for (let i = board.index + 1; i < pattern.stopKeys.length; i++) {
-        const arrival = trip.start + trip.offsets[i];
-        const key = pattern.stopKeys[i];
-        const known = best.get(key)?.time ?? Infinity;
-        if (arrival < known) {
-          const label: Label = {
-            time: arrival,
-            via: { kind: "ride", patternIndex, boardKey: board.key, boardTime, tripIndex, boardIndex: board.index, alightIndex: i }
-          };
-          best.set(key, label);
-          improved.set(key, label);
-        }
-      }
-    }
-
-    // Then walk from anything that improved.
-    for (const [key, label] of [...improved]) {
-      for (const hop of network.transfers.get(key) ?? []) {
-        const arrival = label.time + hop.minutes;
-        if (arrival < (best.get(hop.key)?.time ?? Infinity)) {
-          const walked: Label = {
-            time: arrival,
-            via: { kind: "walk", fromKey: key, meters: hop.meters, minutes: hop.minutes }
-          };
-          best.set(hop.key, walked);
-          improved.set(hop.key, walked);
-        }
-      }
-    }
-
-    rounds.push(improved);
-    current = improved;
-  }
-
-  // Reconstruct the best itinerary for each candidate destination stop.
-  const journeys: Journey[] = [];
-  for (const [key, finalWalk] of targets) {
-    const label = best.get(key);
-    if (!label) {
-      continue;
-    }
-    const journey = reconstruct(network, best, key, departAfter, request, finalWalk);
-    if (journey) {
-      journeys.push(journey);
-    }
-  }
-
-  journeys.sort(
-    (a, b) =>
-      toMinutes(a.arrival) - toMinutes(b.arrival) ||
-      a.transfers - b.transfers ||
-      a.walkMeters - b.walkMeters
-  );
 
   return {
     serviceDay: network.serviceDay,
     departAfter: formatMinutes(departAfter),
-    journeys: dedupe(journeys).slice(0, request.maxResults ?? 3)
+    journeys: rankJourneys(journeys, request.maxResults ?? 3)
   };
+}
+
+/** One RAPTOR run from departAfter; every candidate journey it finds. */
+function raptor(
+  network: Network,
+  departAfter: number,
+  origins: { stop: StopRef; meters: number; minutes: number }[],
+  targets: Map<string, { meters: number; minutes: number } | null>,
+  request: PlanRequest
+): Journey[] {
+  /* rounds[k] holds only the stops round k improved; labelAt() falls back to
+     earlier rounds, which is RAPTOR's "copy the previous round" without the
+     copying. best is the earliest arrival over all rounds, used for pruning. */
+  const rounds: Map<string, Label>[] = [];
+  const best = new Map<string, number>();
+  const labelAt = (round: number, key: string): Label | undefined => {
+    for (let k = Math.min(round, rounds.length - 1); k >= 0; k--) {
+      const label = rounds[k].get(key);
+      if (label) return label;
+    }
+    return undefined;
+  };
+
+  const start = new Map<string, Label>();
+  for (const origin of origins) {
+    const time = departAfter + origin.minutes;
+    if (time < (best.get(origin.stop.key) ?? Infinity)) {
+      start.set(origin.stop.key, {
+        time,
+        via: { kind: "walk", fromKey: "__origin__", meters: origin.meters, minutes: origin.minutes }
+      });
+      best.set(origin.stop.key, time);
+    }
+  }
+  rounds.push(start);
+
+  /* Target pruning, loosened: anything reached later than the best known
+     arrival plus ALTERNATIVE_SLACK_MIN cannot become a journey worth
+     showing. Strict pruning (no slack) is enough for the single fastest
+     trip, but it also discarded the "other line, 5 minutes later, from the
+     next stop" alternatives that passengers pick between. */
+  const targetBound = (): number => {
+    let bound = Infinity;
+    for (const [key, walk] of targets) {
+      const time = best.get(key);
+      if (time !== undefined) bound = Math.min(bound, time + (walk?.minutes ?? 0));
+    }
+    return bound + ALTERNATIVE_SLACK_MIN;
+  };
+
+  let marked = new Set(start.keys());
+
+  for (let round = 1; round < MAX_ROUNDS && marked.size; round++) {
+    const improved = new Map<string, Label>();
+    rounds.push(improved);
+
+    // Each line touching a stop improved last round, from its first such stop.
+    const queue = new Map<number, number>();
+    for (const key of marked) {
+      for (const patternIndex of network.patternsByStop.get(key) ?? []) {
+        const index = network.patterns[patternIndex].stopKeys.indexOf(key);
+        if (index < 0) continue;
+        const queued = queue.get(patternIndex);
+        if (queued === undefined || index < queued) queue.set(patternIndex, index);
+      }
+    }
+
+    let bound = targetBound();
+    for (const [patternIndex, firstIndex] of queue) {
+      const pattern = network.patterns[patternIndex];
+      const last = pattern.stopKeys.length - 1;
+      let tripIndex = -1;
+      let boardIndex = -1;
+
+      for (let i = firstIndex; i <= last; i++) {
+        const key = pattern.stopKeys[i];
+        const trip = tripIndex >= 0 ? pattern.trips[tripIndex] : undefined;
+
+        if (trip) {
+          const arrival = trip.start + trip.offsets[i];
+          if (arrival < Math.min(best.get(key) ?? Infinity, bound)) {
+            improved.set(key, {
+              time: arrival,
+              via: {
+                kind: "ride",
+                patternIndex,
+                boardKey: pattern.stopKeys[boardIndex],
+                boardTime: trip.start + trip.offsets[boardIndex],
+                tripIndex,
+                boardIndex,
+                alightIndex: i
+              }
+            });
+            best.set(key, arrival);
+            if (targets.has(key)) bound = targetBound();
+          }
+        }
+
+        // Could someone already here (one ride fewer) catch an earlier trip?
+        if (i === last) continue;
+        const here = labelAt(round - 1, key);
+        if (!here) continue;
+        // Stepping off one vehicle onto another here takes a moment.
+        const ready = here.time + (here.via?.kind === "ride" ? SAME_STOP_CHANGE_MIN : 0);
+        if (trip && ready > trip.start + trip.offsets[i]) continue;
+        const candidate = earliestTrip(pattern, i, ready);
+        if (candidate < 0) continue;
+        const candidateDeparture = pattern.trips[candidate].start + pattern.trips[candidate].offsets[i];
+        if (!trip || candidateDeparture < trip.start + trip.offsets[i]) {
+          tripIndex = candidate;
+          boardIndex = i;
+        }
+      }
+    }
+
+    /* Then walk on from stops reached by riding. Up to two walks may chain:
+       the transfer links are not transitively closed, and some interchanges
+       need two (bus stop -> station entrance -> the other line's platform,
+       which carries the station's name but sits beyond walking range of the
+       bus stop). Every hop already carries the interchange penalty. */
+    let frontier = [...improved.keys()];
+    for (let hops = 0; hops < 2 && frontier.length; hops++) {
+      const next: string[] = [];
+      for (const key of frontier) {
+        const label = improved.get(key);
+        if (!label) continue;
+        for (const hop of network.transfers.get(key) ?? []) {
+          const arrival = label.time + hop.minutes;
+          if (arrival < Math.min(best.get(hop.key) ?? Infinity, bound)) {
+            improved.set(hop.key, {
+              time: arrival,
+              via: { kind: "walk", fromKey: key, meters: hop.meters, minutes: hop.minutes }
+            });
+            best.set(hop.key, arrival);
+            next.push(hop.key);
+            if (targets.has(hop.key)) bound = targetBound();
+          }
+        }
+      }
+      frontier = next;
+    }
+
+    marked = new Set(improved.keys());
+  }
+
+  // One candidate per destination stop per round that improved it.
+  const originWalks = new Map(origins.map((origin) => [origin.stop.key, origin]));
+  const journeys: Journey[] = [];
+  for (let round = 1; round < rounds.length; round++) {
+    for (const [key, finalWalk] of targets) {
+      if (!rounds[round].has(key)) continue;
+      const journey = reconstruct(network, labelAt, round, key, departAfter, request, finalWalk, originWalks);
+      if (journey) journeys.push(journey);
+    }
+  }
+  return journeys;
+}
+
+/* Fastest first, but a journey with fewer changes that no other option beats
+   on both arrival and changes is always kept among the results, so "one bus,
+   6 minutes later" is not crowded out by three near-identical two-change
+   trips. The remaining places go to the next-earliest arrivals. */
+function rankJourneys(journeys: Journey[], limit: number): Journey[] {
+  const end = (journey: Journey) => absTimes.get(journey)?.end ?? toMinutes(journey.arrival);
+  const byArrival = (a: Journey, b: Journey) =>
+    end(a) - end(b) ||
+    a.totalMinutes - b.totalMinutes ||
+    a.transfers - b.transfers ||
+    a.walkMeters - b.walkMeters;
+  const sorted = dedupe([...journeys].sort(byArrival));
+
+  const pareto = sorted.filter(
+    (journey) =>
+      !sorted.some(
+        (other) =>
+          other !== journey &&
+          end(other) <= end(journey) &&
+          other.transfers <= journey.transfers &&
+          (end(other) < end(journey) || other.transfers < journey.transfers)
+      )
+  );
+
+  const picked = pareto.slice(0, limit);
+  for (const journey of sorted) {
+    if (picked.length >= limit) break;
+    if (!picked.includes(journey)) picked.push(journey);
+  }
+  return picked.sort(byArrival);
 }
 
 function toMinutes(hhmm: string): number {
@@ -704,57 +836,162 @@ function resolveTargets(
   return targets;
 }
 
+/* Start and end of each journey in minutes past service-day midnight. The
+   HH:MM strings wrap at midnight, so ranking a 23:50 against a 00:10 arrival
+   by string got it backwards; these keep the order honest without adding
+   fields to the API response. */
+const absTimes = new WeakMap<Journey, { start: number; end: number }>();
+
+type Step =
+  | { kind: "origin"; key: string; meters: number; minutes: number }
+  | { kind: "walk"; fromKey: string; toKey: string; meters: number; minutes: number }
+  | {
+      kind: "ride";
+      patternIndex: number;
+      tripIndex: number;
+      boardKey: string;
+      alightKey: string;
+      boardIndex: number;
+      alightIndex: number;
+    };
+
 function reconstruct(
   network: Network,
-  best: Map<string, Label>,
+  labelAt: (round: number, key: string) => Label | undefined,
+  finalRound: number,
   destinationKey: string,
   departAfter: number,
   request: PlanRequest,
-  finalWalk: { meters: number; minutes: number } | null
+  finalWalk: { meters: number; minutes: number } | null,
+  originWalks: Map<string, { meters: number; minutes: number }>
 ): Journey | null {
-  const legs: (WalkLeg | RideLeg)[] = [];
+  /* Walk the labels back from the destination. A ride came from the round
+     before (one ride fewer); a transfer walk belongs to the same round as the
+     ride that preceded it. Steps collect destination-first. */
+  const steps: Step[] = [];
   let key = destinationKey;
+  let round = finalRound;
   let guard = 0;
 
   while (guard++ < 40) {
-    const label = best.get(key);
-    if (!label?.via) {
-      break;
-    }
+    const label = labelAt(round, key);
+    if (!label?.via) return null;
 
     if (label.via.kind === "walk") {
       if (label.via.fromKey === "__origin__") {
-        legs.push({
-          kind: "walk",
-          from: {
-            name: request.from.name ?? "Your location",
-            lat: request.from.lat,
-            lon: request.from.lon
-          },
-          to: network.stops.get(key)!,
-          meters: label.via.meters,
-          minutes: label.via.minutes
-        });
+        steps.push({ kind: "origin", key, meters: label.via.meters, minutes: label.via.minutes });
         break;
       }
-      legs.push({
-        kind: "walk",
-        from: network.stops.get(label.via.fromKey)!,
-        to: network.stops.get(key)!,
-        meters: label.via.meters,
-        minutes: label.via.minutes
-      });
+      steps.push({ kind: "walk", fromKey: label.via.fromKey, toKey: key, meters: label.via.meters, minutes: label.via.minutes });
       key = label.via.fromKey;
       continue;
     }
 
-    const pattern = network.patterns[label.via.patternIndex];
-    const trip = pattern.trips[label.via.tripIndex];
-    const { boardIndex, alightIndex } = label.via;
-    if (boardIndex < 0 || alightIndex <= boardIndex) {
-      return null;
+    const { patternIndex, tripIndex, boardKey, boardIndex, alightIndex } = label.via;
+    if (boardIndex < 0 || alightIndex <= boardIndex) return null;
+    steps.push({ kind: "ride", patternIndex, tripIndex, boardKey, alightKey: key, boardIndex, alightIndex });
+    key = boardKey;
+    round -= 1;
+  }
+
+  if (steps[steps.length - 1]?.kind !== "origin" || !steps.some((step) => step.kind === "ride")) {
+    return null;
+  }
+
+  /* The forward search answers "when can I arrive"; it boards the FIRST trip
+     that can be caught, even when a later one still makes the same
+     connection, which leaves the passenger waiting at an interchange. Going
+     back from the arrival, each ride moves to the latest trip that still
+     makes the next step (Raptor's backward pass, applied per itinerary). */
+  let deadline = labelAt(finalRound, destinationKey)!.time;
+  let nextIsRide = false;
+  for (const step of steps) {
+    if (step.kind === "walk") {
+      deadline -= step.minutes;
+    } else if (step.kind === "ride") {
+      if (nextIsRide) deadline -= SAME_STOP_CHANGE_MIN;
+      const pattern = network.patterns[step.patternIndex];
+      let chosen = step.tripIndex;
+      let chosenDeparture = pattern.trips[chosen].start + pattern.trips[chosen].offsets[step.boardIndex];
+      for (let j = step.tripIndex + 1; j < pattern.trips.length; j++) {
+        const trip = pattern.trips[j];
+        if (trip.start > deadline) break; // trips are ordered by start
+        const departure = trip.start + trip.offsets[step.boardIndex];
+        if (trip.start + trip.offsets[step.alightIndex] <= deadline && departure > chosenDeparture) {
+          chosen = j;
+          chosenDeparture = departure;
+        }
+      }
+      step.tripIndex = chosen;
+      deadline = chosenDeparture;
+    }
+    nextIsRide = step.kind === "ride";
+  }
+
+  /* The first line usually passes several stops within walking distance, and
+     the search boards wherever it reached the line first — often a stop
+     further back, with a longer walk to catch the very same bus. Pick the
+     origin stop (and trip) that lets the passenger leave latest and still
+     make the second step; on a tie, the shorter walk. */
+  const origin = steps[steps.length - 1] as Extract<Step, { kind: "origin" }>;
+  const firstStep = steps[steps.length - 2];
+  if (firstStep?.kind === "ride") {
+    const pattern = network.patterns[firstStep.patternIndex];
+    const alightTrip = pattern.trips[firstStep.tripIndex];
+    const mustArrive = alightTrip.start + alightTrip.offsets[firstStep.alightIndex];
+    let bestLeave = alightTrip.start + alightTrip.offsets[firstStep.boardIndex] - origin.minutes;
+    let bestWalk = origin.meters;
+    for (let i = 0; i < firstStep.alightIndex; i++) {
+      const walk = originWalks.get(pattern.stopKeys[i]);
+      if (!walk) continue;
+      const firstCatchable = earliestTrip(pattern, i, departAfter + walk.minutes);
+      if (firstCatchable < 0) continue;
+      for (let j = firstCatchable; j < pattern.trips.length; j++) {
+        const trip = pattern.trips[j];
+        if (trip.start > mustArrive) break;
+        const departure = trip.start + trip.offsets[i];
+        if (departure < departAfter + walk.minutes || trip.start + trip.offsets[firstStep.alightIndex] > mustArrive) continue;
+        const leave = departure - walk.minutes;
+        if (leave > bestLeave || (leave === bestLeave && walk.meters < bestWalk)) {
+          bestLeave = leave;
+          bestWalk = walk.meters;
+          firstStep.tripIndex = j;
+          firstStep.boardIndex = i;
+          firstStep.boardKey = pattern.stopKeys[i];
+          origin.key = pattern.stopKeys[i];
+          origin.meters = walk.meters;
+          origin.minutes = walk.minutes;
+        }
+      }
+    }
+  }
+
+  const legs: (WalkLeg | RideLeg)[] = [];
+  for (const step of [...steps].reverse()) {
+    if (step.kind === "origin") {
+      legs.push({
+        kind: "walk",
+        from: { name: request.from.name ?? "Your location", lat: request.from.lat, lon: request.from.lon },
+        to: network.stops.get(step.key)!,
+        meters: step.meters,
+        minutes: step.minutes
+      });
+      continue;
+    }
+    if (step.kind === "walk") {
+      legs.push({
+        kind: "walk",
+        from: network.stops.get(step.fromKey)!,
+        to: network.stops.get(step.toKey)!,
+        meters: step.meters,
+        minutes: step.minutes
+      });
+      continue;
     }
 
+    const pattern = network.patterns[step.patternIndex];
+    const trip = pattern.trips[step.tripIndex];
+    const { boardIndex, alightIndex } = step;
     legs.push({
       kind: "ride",
       feed: pattern.feed,
@@ -764,9 +1001,9 @@ function reconstruct(
       routeColor: pattern.routeColor,
       headsign: pattern.headsign,
       directionId: pattern.directionId,
-      from: network.stops.get(label.via.boardKey)!,
-      to: network.stops.get(key)!,
-      departure: formatMinutes(label.via.boardTime),
+      from: network.stops.get(step.boardKey)!,
+      to: network.stops.get(step.alightKey)!,
+      departure: formatMinutes(trip.start + trip.offsets[boardIndex]),
       arrival: formatMinutes(trip.start + trip.offsets[alightIndex]),
       minutes: Math.round(trip.offsets[alightIndex] - trip.offsets[boardIndex]),
       stopCount: alightIndex - boardIndex,
@@ -795,13 +1032,6 @@ function reconstruct(
             Boolean(entry)
         )
     });
-
-    key = label.via.boardKey;
-  }
-
-  legs.reverse();
-  if (!legs.some((leg) => leg.kind === "ride")) {
-    return null;
   }
 
   if (finalWalk) {
@@ -817,21 +1047,34 @@ function reconstruct(
     });
   }
 
-  const arrivalMinutes = (best.get(destinationKey)?.time ?? 0) + (finalWalk?.minutes ?? 0);
-  const firstRide = legs.find((leg): leg is RideLeg => leg.kind === "ride");
-  const startMinutes = firstRide
-    ? toMinutes(firstRide.departure) -
-      (legs[0].kind === "walk" ? legs[0].minutes : 0)
-    : departAfter;
+  // Times come from the trips actually chosen, after the backward pass.
+  const rideSteps = steps.filter((step): step is Extract<Step, { kind: "ride" }> => step.kind === "ride");
+  const lastRide = rideSteps[0];
+  const firstRide = rideSteps[rideSteps.length - 1];
+  const lastTrip = network.patterns[lastRide.patternIndex].trips[lastRide.tripIndex];
+  const firstTrip = network.patterns[firstRide.patternIndex].trips[firstRide.tripIndex];
+  let arrivalMinutes = lastTrip.start + lastTrip.offsets[lastRide.alightIndex];
+  for (const step of steps) {
+    if (step.kind === "ride") break;
+    if (step.kind === "walk") arrivalMinutes += step.minutes;
+  }
+  arrivalMinutes += finalWalk?.minutes ?? 0;
+  const startMinutes = Math.max(
+    departAfter,
+    firstTrip.start + firstTrip.offsets[firstRide.boardIndex] - origin.minutes
+  );
 
-  return {
+  const journey: Journey = {
     departure: formatMinutes(startMinutes),
     arrival: formatMinutes(arrivalMinutes),
     totalMinutes: Math.round(arrivalMinutes - startMinutes),
-    transfers: Math.max(0, legs.filter((leg) => leg.kind === "ride").length - 1),
+    transfers: Math.max(0, rideSteps.length - 1),
     walkMeters: legs.reduce((sum, leg) => sum + (leg.kind === "walk" ? leg.meters : 0), 0),
     legs
   };
+  // Whole minutes, as displayed: trips timed to the second must not split a tie.
+  absTimes.set(journey, { start: Math.round(startMinutes), end: Math.round(arrivalMinutes) });
+  return journey;
 }
 
 export type NearbyDeparture = {
