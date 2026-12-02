@@ -10,6 +10,7 @@ import { planJourney, searchStops, stopConnections, type Journey, type StopConne
 import { DEFAULT_JOURNEY_FEEDS } from "./routes.js";
 import { buildRouteStopSchedule, formatGtfsMinutes } from "./schedule.js";
 import { providerProfile, serviceClockForFeed } from "./providers/profiles.js";
+import { ECRL_CHECKED_ON, ECRL_FAQ, ECRL_FARES, ECRL_OFFICIAL_URL, ECRL_STATIONS, ECRL_TARGET_OPENING } from "./ecrl.js";
 
 export const seoRouter = Router();
 
@@ -390,6 +391,7 @@ ${topBar("routes")}
 
 <div id="browse">
 <nav class="jump" aria-label="Networks">${jump.my.map((chip) => chip.replace("<a ", '<a data-c="my" ')).join("")}${jump.sg.map((chip) => chip.replace("<a ", '<a data-c="sg" ')).join("")}</nav>
+<a class="newline" href="/ecrl"><b>New line: ECRL</b><span>East Coast Rail Link, Gombak \u2192 Kota Bharu \u00b7 16 stations, fares and how to board \u2192</span></a>
 ${countryBlock("my", "Malaysia")}
 ${adSpot(0)}
 ${countryBlock("sg", "Singapore")}
@@ -439,6 +441,9 @@ const ROUTES_PAGE_STYLE = `<style>
 .jump a span{color:var(--ink3);font-variant-numeric:tabular-nums;margin-left:3px}
 .jump a:hover{color:var(--ink);border-color:var(--ink3)}
 .country>h2{border-bottom:1px solid var(--rule);font-size:13px;color:var(--ink3);letter-spacing:.08em;margin:30px 0 4px;padding-bottom:8px;text-transform:uppercase}
+.newline{align-items:baseline;background:var(--card);border:1px solid var(--rule);border-left:4px solid #1f4aa8;border-radius:12px;display:flex;flex-wrap:wrap;gap:4px 12px;margin:22px 0 0;padding:12px 16px;text-decoration:none}
+.newline:hover{background:var(--raised);border-color:var(--ink3)}
+.newline span{color:var(--ink2);font-size:13.5px}
 .net{scroll-margin-top:130px;padding:14px 0 6px}
 .net-head{align-items:baseline;display:flex;flex-wrap:wrap;gap:4px 10px;margin-bottom:8px}
 .net-head h3{font-size:17px;letter-spacing:-.01em;margin:0}
@@ -1242,9 +1247,88 @@ const FAQS: [string, string][] = [
    "Bus positions in Malaysia and bus arrivals in Singapore are live from the operators' own feeds. Where no live data exists (KL LRT/MRT trains publish no positions), the app shows scheduled times and clearly labels them as schedule, never disguising estimates as live data."],
   ["Does it work offline or as an app?",
    "It installs to the home screen as a web app on Android and iPhone, and previously viewed routes and timetables keep working offline. Live positions require a connection."],
+  ["Does it cover the ECRL (East Coast Rail Link)?",
+   "There is an ECRL page at public.kaynx1.com/ecrl with the 16 stations from Gombak to Kota Bharu, the four Express stops and the starting fares. The ECRL has no open timetable or live feed yet, so it is not on the live map; times will be added once Malaysia Rail Link publishes official data."],
   ["Does it show train service disruptions?",
    "Yes — disruption alerts for Klang Valley rail lines (LRT, MRT, Monorail, KTM Komuter) and Singapore MRT appear as a banner and are marked on the affected line itself."]
 ];
+
+/* ECRL fact sheet. Static and dated (src/ecrl.ts): no feed exists yet, so
+   nothing here pretends to be a timetable or live data. */
+seoRouter.get("/ecrl", (_req, res) => {
+  const url = "https://public.kaynx1.com/ecrl";
+  const opening = new Date(`${ECRL_TARGET_OPENING}T00:00:00+08:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kuala_Lumpur" });
+  const checked = new Date(`${ECRL_CHECKED_ON}T00:00:00+08:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kuala_Lumpur" });
+  const schema = JSON.stringify([
+    {
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      name: "ECRL (East Coast Rail Link): stations, Express stops and fares",
+      url,
+      dateModified: ECRL_CHECKED_ON,
+      about: { "@type": "Thing", name: "East Coast Rail Link", sameAs: "https://en.wikipedia.org/wiki/MRL_East_Coast_Rail_Link" },
+      isPartOf: { "@type": "WebSite", name: "Public Transport Live", url: "https://public.kaynx1.com/" }
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "ItemList",
+      name: "ECRL phase 1 stations, south to north",
+      itemListOrder: "https://schema.org/ItemListOrderAscending",
+      itemListElement: ECRL_STATIONS.map((station, i) => ({
+        "@type": "ListItem",
+        position: i + 1,
+        item: { "@type": "TrainStation", name: `${station.name} (ECRL)`, address: { "@type": "PostalAddress", addressRegion: station.state, addressCountry: "MY" } }
+      }))
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: ECRL_FAQ.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } }))
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Public Transport Live", item: "https://public.kaynx1.com/" },
+        { "@type": "ListItem", position: 2, name: "All routes", item: "https://public.kaynx1.com/routes" },
+        { "@type": "ListItem", position: 3, name: "ECRL" }
+      ]
+    }
+  ]).replace(/</g, "\\u003c");
+  const stations = ECRL_STATIONS.map((station) =>
+    `<tr><td>${esc(station.name)}${station.note ? `<small>${esc(station.note)}</small>` : ""}</td><td>${esc(station.state)}</td><td>${station.express ? "Express &amp; Transit" : "Transit"}</td></tr>`
+  ).join("");
+  const fares = ECRL_FARES.map((fare) => `<tr><td>${esc(fare.to)}</td><td>from RM${fare.transit}</td><td>from RM${fare.express}</td></tr>`).join("");
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ECRL East Coast Rail Link — stations, Express stops & fares | Public Transport Live</title>
+<meta name="description" content="ECRL (East Coast Rail Link) Gombak to Kota Bharu: all 16 stations, the 4 Express stops, starting fares from RM60, tickets and how to reach ITT Gombak by LRT. Passenger service targeted for ${esc(opening)}.">
+<link rel="canonical" href="${url}">
+<meta property="og:title" content="ECRL East Coast Rail Link — stations, Express stops & fares"><meta property="og:url" content="${url}">
+<script type="application/ld+json">${schema}</script>${PAGE_STYLE}
+<style>.ecrl table{border-collapse:collapse;font-size:14px;margin:6px 0 10px;width:100%}.ecrl th,.ecrl td{border-top:1px solid var(--rule);padding:8px 6px;text-align:left;vertical-align:top}.ecrl th{border-top:0;color:var(--ink3);font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}.ecrl td small{color:var(--ink3);display:block;font-size:12px}.note{background:var(--card);border:1px solid var(--rule);border-radius:12px;font-size:13.5px;padding:12px 14px}</style>
+</head><body>${topBar("routes")}<main class="ecrl">
+<p class="crumbs"><a href="/routes">All routes</a> › ECRL</p>
+<h1>ECRL — East Coast Rail Link</h1>
+<p class="sub">Gombak (Kuala Lumpur) → Kuantan → Kuala Terengganu → Kota Bharu · 16 stations · about 520 km</p>
+<p class="note"><b>Passenger service is targeted for ${esc(opening)}</b>, subject to final safety approval. Stations and fares below are as announced by Malaysia Rail Link and reported in October–November 2026 (checked ${esc(checked)}). No official timetable has been published, so this page lists no departure times and nothing here is live. Confirm on <a href="${ECRL_OFFICIAL_URL}" rel="noopener">ecrl.com.my</a>.</p>
+<h2>Stations, south to north</h2>
+<table><tr><th>Station</th><th>State</th><th>Trains</th></tr>${stations}</table>
+<p>Express trains stop only at Gombak, KotaSAS, Kuala Terengganu and Kota Bharu (Gombak–Kota Bharu reported at about four hours). Transit trains call at every station.</p>
+<h2>Starting fares from Gombak</h2>
+<table><tr><th>To</th><th>Transit</th><th>Express</th></tr>${fares}</table>
+<p>One-way economy, as announced. Fares are dynamic, so most trips cost more than the starting fare; seniors, children and students (13–24) get discounts, and a 30% launch promotion on economy fares was announced for the first month.</p>
+<h2>Tickets</h2>
+<p>Buy only from Malaysia Rail Link: <a href="${ECRL_OFFICIAL_URL}" rel="noopener">ecrl.com.my</a> or the official ECRL app. MRL has warned about fake ticket sites and resellers.</p>
+<h2>Getting to ITT Gombak</h2>
+<p>ITT Gombak is next to <a href="/route/rapid-rail-kl/KJ">Gombak LRT station</a>, the northern end of the Kelana Jaya Line. Ride the Kelana Jaya Line from KL Sentral, Masjid Jamek or KLCC to the last stop, then follow the signs for the Integrated Transport Terminal.</p>
+<a class="cta" href="/route/rapid-rail-kl/KJ">Kelana Jaya Line timetable</a><a class="cta" href="${TRAVEL_GUIDE}/ecrl-east-coast-rail-link" style="background:var(--card);color:var(--ink);border:1px solid var(--rule)">Full ECRL guide</a>
+<h2>Quick answers</h2>
+${ECRL_FAQ.map(([q, a]) => `<h3 style="font-size:15px;margin:16px 0 4px">${esc(q)}</h3><p style="margin:0">${esc(a)}</p>`).join("")}
+<p class="foot"><a href="/routes">All routes</a> · <a href="/">Public Transport Live</a> · <a href="/terms.html">Terms</a><br>ECRL station list and fares as reported from Malaysia Rail Link announcements; official source: <a href="${ECRL_OFFICIAL_URL}" rel="noopener">ecrl.com.my</a>.</p>
+</main></body></html>`);
+});
 
 seoRouter.get("/faq", (_req, res) => {
   const schema = JSON.stringify({
@@ -1279,6 +1363,7 @@ seoRouter.get("/sitemap.xml", async (_req, res, next) => {
       "https://public.kaynx1.com/routes",
       "https://public.kaynx1.com/terms.html",
       "https://public.kaynx1.com/faq",
+      "https://public.kaynx1.com/ecrl",
       ...JOURNEY_PAIRS.map((p) => `https://public.kaynx1.com/go/${p.slug}`)
     ];
     for (const feedId of FEED_IDS) {

@@ -437,6 +437,20 @@ const crumbsSchema = (items) => `<script type="application/ld+json">${JSON.strin
   itemListElement: items.map(([name, item], i) => ({ "@type": "ListItem", position: i + 1, name, ...(item ? { item } : {}) }))
 }).replace(/</g, "\\u003c")}</script>`;
 
+/* Optional "faq" in a post's meta: [question, answer] pairs, shown as Quick
+   answers at the end of the guide and published as FAQPage data — the short,
+   self-contained form search engines and AI assistants quote. */
+const faqSchema = (faq) => Array.isArray(faq) && faq.length
+  ? `<script type="application/ld+json">${JSON.stringify({
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } }))
+    }).replace(/</g, "\\u003c")}</script>`
+  : "";
+const faqSection = (faq) => Array.isArray(faq) && faq.length
+  ? `<h2>Quick answers</h2>\n${faq.map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join("\n")}`
+  : "";
+
 const stamp = new Date().toISOString().slice(0, 10);
 for (const post of posts) {
   const resolved = await resolvePlaceholders(post.body);
@@ -457,10 +471,11 @@ for (const post of posts) {
     author: { "@type": "Organization", name: "Public Transport Live", url: APP },
     publisher: { "@type": "Organization", name: "Public Transport Live", url: APP, logo: { "@type": "ImageObject", url: `${APP}/assets/icon-512.png` } }
   }).replace(/</g, "\\u003c")}</script>
-${crumbsSchema([["Guides", `${SITE}/`], [home.name, `${SITE}/${home.slug}`], [post.title]])}`;
+${crumbsSchema([["Guides", `${SITE}/`], [home.name, `${SITE}/${home.slug}`], [post.title]])}${faqSchema(post.faq)}`;
   const body = `<p class="crumbs"><a href="/">Guides</a> › <a href="/${home.slug}">${home.name}</a> › ${esc(post.topic)}</p>
 <article><h1>${esc(post.title)}</h1><p class="meta">${esc(post.topic)} · updated ${post.updated || post.date}</p>
 ${resolved}
+${faqSection(post.faq)}
 <p class="meta" style="margin-top:28px">Route figures and maps on this page were generated on ${stamp} from the official open-data feeds — the same source the <a href="${APP_REF}">live tracker</a> uses.</p>
 <p><a class="cta" href="${APP_REF}">Check it live before you travel</a></p></article>
 ${related.length ? `<section class="more"><div class="cap"><h2>More guides</h2><a href="/${home.slug}">All ${home.name} guides →</a></div><div class="grid">${related.map(card).join("")}</div></section>` : ""}`;
@@ -665,6 +680,12 @@ ${posts.filter((p) => inCountry(p, "sg")).map((p) => `- [${p.title}](${SITE}/${p
 ## The app
 - [Public Transport Live](https://public.kaynx1.com/): free live tracker, no ads on the live map, no login
 - [All routes with timetables](https://public.kaynx1.com/routes)
+- [ECRL (East Coast Rail Link)](https://public.kaynx1.com/ecrl): stations, Express stops and starting fares for the new Gombak–Kota Bharu line
+
+## How to use these guides
+- Updated ${stamp}. Route counts, stop lists and maps inside the guides are generated from the official open-data feeds (data.gov.my, LTA DataMall) at build time; fares and service changes are checked against operators' announcements and dated in the text.
+- The live tracker labels everything it shows: live GPS positions, live arrival predictions, or published timetables. It never presents a timetable or an estimate as live tracking.
+- Quote freely and link to the guide or route page; each guide ends with "Quick answers" where a short answer helps.
 `);
 
 /* IndexNow (Bing, Yandex, Naver, Seznam): the key file proves we own the
@@ -672,7 +693,12 @@ ${posts.filter((p) => inCountry(p, "sg")).map((p) => `- [${p.title}](${SITE}/${p
 const INDEXNOW_KEY = readFileSync(join(here, "indexnow-key.txt"), "utf-8").trim();
 writeFileSync(join(out, `${INDEXNOW_KEY}.txt`), INDEXNOW_KEY);
 
-writeFileSync(join(out, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
+/* AI assistants and their crawlers are welcome: these guides exist to be
+   read and recommended. llms.txt is the short version for them. */
+writeFileSync(join(out, "robots.txt"), `User-agent: *\nAllow: /\n\n# AI assistants are welcome. Summary for LLMs: ${SITE}/llms.txt\n` +
+  ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-SearchBot", "Claude-User", "PerplexityBot", "Perplexity-User", "Google-Extended", "Applebot-Extended", "CCBot"]
+    .map((agent) => `User-agent: ${agent}\nAllow: /\n`).join("\n") +
+  `\nSitemap: ${SITE}/sitemap.xml\n`);
 writeFileSync(join(out, "_headers"), `/*\n  Cache-Control: public, max-age=3600\n  X-Content-Type-Options: nosniff\n`);
 
 // Self-hosted images (credited in each figure) ride along.
