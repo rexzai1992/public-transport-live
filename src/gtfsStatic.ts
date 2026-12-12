@@ -403,6 +403,22 @@ export function vehicleBelongsToRoute(
   return value.length > 0 && keys.has(value);
 }
 
+/* The live feed's route code can differ from the timetable's: MRT feeder
+   buses report "T155 Outbound" for route T155. When the timetable knows the
+   bus's trip, that trip settles which route it is on. */
+export function vehicleOnRoute(
+  feed: StaticGtfsFeed,
+  vehicle: { routeId?: string; tripId?: string },
+  route: GtfsRoute,
+  keys: Set<string>
+): boolean {
+  if (vehicleBelongsToRoute(vehicle.routeId, keys)) {
+    return true;
+  }
+  const trip = vehicle.tripId ? feed.trips.get(vehicle.tripId) : undefined;
+  return trip !== undefined && trip.routeId === route.routeId;
+}
+
 export function resolveRouteIdForTrip(feed: StaticGtfsFeed, tripId?: string): string | undefined {
   if (!tripId) {
     return undefined;

@@ -11,7 +11,8 @@ import {
   getStaticFeed,
   listRoutes,
   routeMatchKeys,
-  vehicleBelongsToRoute
+  vehicleBelongsToRoute,
+  vehicleOnRoute
 } from "./gtfsStatic.js";
 import { buildRouteStopSchedule, withNextDepartures } from "./schedule.js";
 import { feedTime, serviceClockForFeed } from "./providers/profiles.js";
@@ -158,7 +159,9 @@ apiRouter.get("/rapid-bus/:category/vehicles", async (req, res, next) => {
     if (routeId) {
       const route = feed.routes.get(routeId);
       const keys = route ? routeMatchKeys(route) : new Set([routeId.toUpperCase()]);
-      matching = vehicles.filter((vehicle) => vehicleBelongsToRoute(vehicle.routeId, keys));
+      matching = vehicles.filter((vehicle) =>
+        route ? vehicleOnRoute(feed, vehicle, route, keys) : vehicleBelongsToRoute(vehicle.routeId, keys)
+      );
     }
 
     res.json({
@@ -208,9 +211,7 @@ apiRouter.get("/rapid-bus/:category/map", async (req, res, next) => {
         liveFeedMessage = `${feedDefinition(category).label} live data could not be reached through the public API. Scheduled times are shown instead.`;
       }
     }
-    const vehicles = allVehicles.filter((vehicle) =>
-      vehicleBelongsToRoute(vehicle.routeId, matchKeys)
-    );
+    const vehicles = allVehicles.filter((vehicle) => vehicleOnRoute(feed, vehicle, route, matchKeys));
 
     /* Serve one direction at a time: stops and shape must belong to the same
        pattern or the ETAs count down the wrong way along the list. */
