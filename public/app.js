@@ -5140,16 +5140,25 @@ const hadServiceWorker = "serviceWorker" in navigator && Boolean(navigator.servi
    deployed still shows up on screen. This is the missing half: notice the new
    build and offer one tap. (.update-prompt has been styled for this all along;
    nothing ever created it.) */
+/* One notice per update. A deploy can announce itself twice — the worker
+   reports new shell files ("shell-updated") and a new worker takes over
+   (controllerchange) — and two separate chips stacked in the same spot. */
 function offerReload() {
-  if (document.querySelector(".update-prompt")) {
+  if (document.getElementById("updateBubble")) {
     return;
   }
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "update-prompt";
-  button.textContent = "\u21bb New version ready \u00b7 tap to refresh";
-  button.addEventListener("click", () => window.location.reload());
-  document.body.appendChild(button);
+  const bubble = document.createElement("div");
+  bubble.id = "updateBubble";
+  bubble.className = "update-bubble";
+  bubble.setAttribute("role", "status");
+  bubble.innerHTML = `
+    <span class="update-icon" aria-hidden="true">\u21bb</span>
+    <span><b>New version ready</b><small>Refresh to get the latest fixes</small></span>
+    <button type="button" class="update-btn">Refresh</button>
+    <button type="button" class="update-x" aria-label="Later">\u00d7</button>`;
+  bubble.querySelector(".update-btn").addEventListener("click", () => window.location.reload());
+  bubble.querySelector(".update-x").addEventListener("click", () => bubble.remove());
+  document.body.appendChild(bubble);
 }
 
 function watchForUpdates(registration) {
@@ -5208,19 +5217,7 @@ if ("serviceWorker" in navigator) {
      worker says so and this chip offers the reload — so a deploy is still
      visible on the first load, it just no longer taxes every load. */
   navigator.serviceWorker.addEventListener("message", (event) => {
-    if (event.data?.type !== "shell-updated") return;
-    if (document.getElementById("updateBubble")) return;
-    const bubble = document.createElement("div");
-    bubble.id = "updateBubble";
-    bubble.className = "update-bubble";
-    bubble.innerHTML = `
-      <span class="update-icon" aria-hidden="true">\u21bb</span>
-      <span><b>New version ready</b><small>Refresh to get the latest fixes</small></span>
-      <button type="button" class="update-btn">Refresh</button>
-      <button type="button" class="update-x" aria-label="Later">×</button>`;
-    bubble.querySelector(".update-btn").addEventListener("click", () => window.location.reload());
-    bubble.querySelector(".update-x").addEventListener("click", () => bubble.remove());
-    document.body.appendChild(bubble);
+    if (event.data?.type === "shell-updated") offerReload();
   });
 }
 
