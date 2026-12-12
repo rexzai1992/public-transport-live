@@ -87,10 +87,15 @@ export async function getSgBusVehicles(
     }
   }
 
+  /* LTA gives no plate or fleet number, so the service number is the honest
+     name. bus.at is LTA's estimated ARRIVAL time (in the future), not when the
+     position was reported; the read time is what "Updated" should show. */
+  const readAt = new Date().toISOString();
   const vehicles: VehiclePosition[] = seen.map((bus, index) => ({
     id: `sg:${routeId}:${index}`,
+    label: routeId,
     routeId,
-    timestamp: bus.at || undefined,
+    timestamp: readAt,
     position: { lat: bus.lat, lon: bus.lon }
   }));
 

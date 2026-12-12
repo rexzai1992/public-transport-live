@@ -1760,6 +1760,9 @@ function createBusIcon(feature) {
    reads "423" instead of a mangled tail slice like "D423". */
 function shortBusLabel(value) {
   const text = String(value).trim();
+  // Singapore buses have no fleet number; the server names them "sg:<service>:<n>".
+  const sg = text.match(/^sg:(.+):\d+$/);
+  if (sg) return sg[1];
   const stripped = text.replace(/^(RAPID|RKL|RPP|RKN)[\s_-]*/i, "");
   const candidate = stripped || text;
   return candidate.length <= 6 ? candidate : candidate.slice(-6);
@@ -5144,7 +5147,7 @@ function offerReload() {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "update-prompt";
-  button.textContent = "New version \u00b7 tap to refresh";
+  button.textContent = "\u21bb New version ready \u00b7 tap to refresh";
   button.addEventListener("click", () => window.location.reload());
   document.body.appendChild(button);
 }
@@ -5211,8 +5214,9 @@ if ("serviceWorker" in navigator) {
     bubble.id = "updateBubble";
     bubble.className = "update-bubble";
     bubble.innerHTML = `
-      <span><b>App updated</b> — reload for the latest version</span>
-      <button type="button" class="update-btn">Reload</button>
+      <span class="update-icon" aria-hidden="true">\u21bb</span>
+      <span><b>New version ready</b><small>Refresh to get the latest fixes</small></span>
+      <button type="button" class="update-btn">Refresh</button>
       <button type="button" class="update-x" aria-label="Later">×</button>`;
     bubble.querySelector(".update-btn").addEventListener("click", () => window.location.reload());
     bubble.querySelector(".update-x").addEventListener("click", () => bubble.remove());
@@ -5454,7 +5458,8 @@ async function checkAppUpdate() {
     bubble.id = "updateBubble";
     bubble.className = "update-bubble";
     bubble.innerHTML = `
-      <span><b>Update available</b>${data.notes ? ` — ${escapeHtml(data.notes)}` : ""}</span>
+      <span class="update-icon" aria-hidden="true">\u2193</span>
+      <span><b>App update available</b>${data.notes ? `<small>${escapeHtml(data.notes)}</small>` : ""}</span>
       <a class="update-btn" href="${escapeHtml(data.url || "/download/ptlive.apk")}" download>Update</a>
       <button type="button" class="update-x" aria-label="Later">\u00d7</button>`;
     bubble.querySelector(".update-x").addEventListener("click", () => bubble.remove());

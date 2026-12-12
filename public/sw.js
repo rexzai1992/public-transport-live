@@ -13,7 +13,9 @@
    Nothing here invents freshness it does not have.
 */
 
-const VERSION = "rapidbus-v16";
+/* v17: clears caches that held a stale "/" under a ?area=… address (see
+   shellCacheKey) and kept showing "App updated" on every launch. */
+const VERSION = "rapidbus-v17";
 const SHELL_CACHE = `${VERSION}-shell`;
 
 const SHELL_ASSETS = [
@@ -79,15 +81,35 @@ self.addEventListener("activate", (event) => {
    Fonts and marker images also flow through here but update silently. */
 const NOTIFY_PATHS = new Set(["/", "/index.html", "/app.js", "/search-core.js", "/styles.css", "/platform-overrides.js", "/native-bridge.js"]);
 
-function shellFileChanged(cached, fresh) {
-  const a = cached.headers.get("etag");
-  const b = fresh.headers.get("etag");
-  if (a && b) {
-    return a !== b;
+/* Compare the bytes, not the ETag: express.static's ETag is size + mtime,
+   and every deploy rewrites mtimes, so an unchanged file looked "updated". */
+async function shellFileChanged(cached, fresh) {
+  try {
+    const [a, b] = await Promise.all([cached.arrayBuffer(), fresh.clone().arrayBuffer()]);
+    if (a.byteLength !== b.byteLength) {
+      return true;
+    }
+    const x = new Uint8Array(a);
+    const y = new Uint8Array(b);
+    for (let i = 0; i < x.length; i += 1) {
+      if (x[i] !== y[i]) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
   }
-  const la = cached.headers.get("content-length");
-  const lb = fresh.headers.get("content-length");
-  return Boolean(la && lb && la !== lb);
+}
+
+/* One cache entry per same-origin path. The app keeps its state in the query
+   (?area=…&route=…, ?jf=…) and no page varies by it, but storing each query
+   as its own entry while looking up with ignoreSearch meant the lookup could
+   return an old "/?area=…" copy that the refresh never replaced: the passenger
+   got the old page and an "App updated" chip on every launch. */
+function shellCacheKey(request) {
+  const url = new URL(request.url);
+  return url.origin === self.location.origin ? url.origin + url.pathname : request;
 }
 
 async function notifyShellUpdated() {
@@ -99,16 +121,19 @@ async function notifyShellUpdated() {
 
 async function shellStaleWhileRevalidate(request) {
   const cache = await caches.open(SHELL_CACHE);
-  const cached = await cache.match(request, { ignoreSearch: true });
+  const key = shellCacheKey(request);
+  const cached = await cache.match(key);
 
   const refresh = (async () => {
     const response = await fetch(request);
     if (response.ok) {
       const url = new URL(request.url);
-      if (cached && NOTIFY_PATHS.has(url.pathname) && shellFileChanged(cached, response)) {
+      // A second read: the first copy's body has gone to the page.
+      const previous = cached && NOTIFY_PATHS.has(url.pathname) ? await cache.match(key) : undefined;
+      if (previous && (await shellFileChanged(previous, response))) {
         void notifyShellUpdated();
       }
-      await cache.put(request, response.clone());
+      await cache.put(key, response.clone());
     }
     return response;
   })();

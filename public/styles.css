@@ -2722,17 +2722,18 @@ body.mode-rail .legend-rail {
   gap: 8px;
   max-width: min(92vw, 400px);
   z-index: 900;
-  background: color-mix(in srgb, #d64545 26%, var(--glass-raised));
+  background: color-mix(in srgb, #f5a524 22%, var(--glass-raised));
   backdrop-filter: blur(var(--blur));
   -webkit-backdrop-filter: blur(var(--blur));
-  border: 1px solid color-mix(in srgb, #d64545 50%, transparent);
+  border: 1px solid color-mix(in srgb, #f5a524 55%, transparent);
   border-radius: 999px;
   box-shadow: var(--shadow);
   color: var(--ink);
   font-size: 12.5px;
   line-height: 1.35;
   opacity: 0;
-  padding: 8px 8px 8px 14px;
+  /* Room on the right for the absolutely placed close button. */
+  padding: 8px 36px 8px 14px;
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
 .alert-strip:not(.hidden) {
@@ -2761,7 +2762,7 @@ body.mode-rail .legend-rail {
   border-radius: var(--r-panel);
   flex-wrap: wrap;
   max-width: min(92vw, 440px);
-  padding: 12px 14px;
+  padding: 12px 36px 12px 14px;
 }
 .alert-strip.expanded .alert-text { white-space: normal; font-weight: 700; }
 .alert-full { flex-basis: 100%; margin-top: 6px; }
@@ -3212,34 +3213,59 @@ html[data-theme="dark"] .map-btn.discover {
 
 /* Sideloaded-APK update bubble: bottom, above the sheet, dismissible. */
 .update-bubble {
+  -webkit-backdrop-filter: blur(var(--blur));
   align-items: center;
-  background: var(--invert-bg);
-  border-radius: 999px;
+  backdrop-filter: blur(var(--blur));
+  background: var(--glass-raised);
+  border: 1px solid color-mix(in srgb, var(--live) 45%, transparent);
+  border-radius: 16px;
   bottom: calc(var(--sp-5) + var(--safe-bottom));
   box-shadow: var(--shadow);
-  color: var(--invert-ink);
+  color: var(--ink);
   display: flex;
-  gap: var(--sp-2);
+  gap: 10px;
   left: 50%;
-  max-width: calc(100vw - 2 * var(--sp-4));
-  padding: 8px 8px 8px 16px;
+  max-width: min(calc(100vw - 2 * var(--sp-4)), 420px);
+  padding: 10px 8px 10px 10px;
   position: fixed;
   transform: translateX(-50%);
+  width: max-content;
   z-index: 950;
 }
 
-.update-bubble span {
+.update-icon {
+  align-items: center;
+  background: color-mix(in srgb, var(--live) 18%, transparent);
+  border-radius: 50%;
+  color: color-mix(in srgb, var(--live) 70%, var(--ink));
+  display: flex;
+  flex: none;
+  font-size: 17px;
+  font-weight: 700;
+  height: 32px;
+  justify-content: center;
+  width: 32px;
+}
+
+.update-bubble > span:not(.update-icon) {
+  display: flex;
+  flex-direction: column;
   font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 1px;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.update-bubble small {
+  color: var(--ink-2);
+  font-size: 11.5px;
 }
 
 .update-btn {
-  background: color-mix(in srgb, var(--invert-ink) 15%, transparent);
+  background: var(--live);
   border: 0;
   border-radius: 999px;
-  color: var(--invert-ink);
+  color: #062b12;
   cursor: pointer;
   flex: none;
   font-family: inherit;
@@ -3252,7 +3278,7 @@ html[data-theme="dark"] .map-btn.discover {
 .update-x {
   background: transparent;
   border: 0;
-  color: var(--invert-ink);
+  color: var(--ink-2);
   cursor: pointer;
   flex: none;
   font-size: 17px;
@@ -3262,12 +3288,12 @@ html[data-theme="dark"] .map-btn.discover {
 
 /* The reload offer sits out of the way until tapped. */
 .update-prompt {
-  background: var(--invert-bg);
-  border: 0;
+  background: var(--glass-raised);
+  border: 1px solid color-mix(in srgb, var(--live) 45%, transparent);
   border-radius: var(--r-btn);
   bottom: calc(var(--sp-5) + var(--safe-bottom));
   box-shadow: var(--shadow);
-  color: var(--invert-ink);
+  color: var(--ink);
   cursor: pointer;
   font-family: inherit;
   font-size: 12.5px;

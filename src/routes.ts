@@ -276,6 +276,10 @@ export const DEFAULT_JOURNEY_FEEDS: FeedId[] = [
   "ktmb",
   "rapid-bus-kl",
   "rapid-bus-mrtfeeder",
+  /* Penang is as separate from KL as the myBAS cities below. Leaving it out
+     made every Penang stop circle on the map answer "Unknown stop" (the map
+     layer draws every feed) and Penang journeys come back empty. */
+  "rapid-bus-penang",
   /* The myBAS / MyBus city networks. Each is geographically disjoint from the
      others and from KL, so they add nothing to a Klang Valley search — the
      550 m transfer grid never compares their stops against KL's — but without
