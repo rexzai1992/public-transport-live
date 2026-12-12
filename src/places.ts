@@ -90,9 +90,9 @@ function describe(p: PhotonFeature["properties"]): string {
     .join(", ");
 }
 
-async function photonQuery(base: string, params: URLSearchParams): Promise<PhotonFeature[]> {
+async function photonQuery(base: string, params: URLSearchParams, timeoutMs = TIMEOUT_MS): Promise<PhotonFeature[]> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${base}?${params}`, {
       signal: controller.signal,
@@ -102,6 +102,20 @@ async function photonQuery(base: string, params: URLSearchParams): Promise<Photo
     return ((await response.json()) as { features?: PhotonFeature[] }).features ?? [];
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/* The public server answers 503 when busy and now and then stalls; both
+   usually pass within a second, so one quick retry saves most searches. */
+const RETRY_DELAY_MS = 400;
+const RETRY_TIMEOUT_MS = 3000;
+
+async function photonWithRetry(base: string, params: URLSearchParams): Promise<PhotonFeature[]> {
+  try {
+    return await photonQuery(base, params);
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    return photonQuery(base, params, RETRY_TIMEOUT_MS);
   }
 }
 
@@ -128,17 +142,24 @@ export async function searchPlaces(
   }
 
   let features: PhotonFeature[];
-  if (FALLBACK_URL && Date.now() < primaryDownUntil) {
-    features = await photonQuery(FALLBACK_URL, params);
-  } else {
-    try {
-      features = await photonQuery(PHOTON_URL, params);
-    } catch (error) {
-      if (!FALLBACK_URL) throw error;
-      primaryDownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
-      console.warn(`photon at ${PHOTON_URL} failed, using fallback for a minute:`, error instanceof Error ? error.message : error);
-      features = await photonQuery(FALLBACK_URL, params);
+  try {
+    if (!FALLBACK_URL) {
+      features = await photonWithRetry(PHOTON_URL, params);
+    } else if (Date.now() < primaryDownUntil) {
+      features = await photonWithRetry(FALLBACK_URL, params);
+    } else {
+      try {
+        features = await photonQuery(PHOTON_URL, params);
+      } catch (error) {
+        primaryDownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
+        console.warn(`photon at ${PHOTON_URL} failed, using fallback for a minute:`, error instanceof Error ? error.message : error);
+        features = await photonWithRetry(FALLBACK_URL, params);
+      }
     }
+  } catch (error) {
+    // An older answer for the same words beats an empty list.
+    if (hit) return hit.places.slice(0, limit);
+    throw error;
   }
 
   const wantCountry = region === "sg" ? "SG" : "MY";

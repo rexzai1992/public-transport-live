@@ -321,6 +321,11 @@ apiRouter.get("/places/search", async (req, res, next) => {
       places = await searchPlaces(q, region, near);
     } catch (error) {
       console.warn("place search failed:", error instanceof Error ? error.message : error);
+      /* Not "no such place": a failure must not be cached as an empty answer
+         by the browser or nginx, or the word stays blank for an hour. */
+      res.setHeader("Cache-Control", "no-store");
+      res.status(503).json({ query: q, places: [], error: "Place search is busy. Please try again." });
+      return;
     }
     res.setHeader("Cache-Control", "public, max-age=3600");
     res.json({ query: q, places });
