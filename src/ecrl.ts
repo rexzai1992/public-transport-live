@@ -9,8 +9,12 @@
    none were published; when MRL publishes a timetable or an open feed, it
    belongs in a provider profile, not here. Update CHECKED_ON with any edit. */
 
-export const ECRL_CHECKED_ON = "2026-12-02";
-export const ECRL_TARGET_OPENING = "2026-12-12";
+export const ECRL_CHECKED_ON = "2026-12-15";
+/* Phase 1 passenger service began on Saturday 12 December 2026 (launched by
+   PM Anwar Ibrahim; Wikipedia and news reports, checked 2026-12-15). */
+export const ECRL_OPENED_ON = "2026-12-12";
+/* Remaining section, Gombak to Port Klang (Jalan Kastam), as reported. */
+export const ECRL_PHASE2_TARGET = "January 2028";
 export const ECRL_OFFICIAL_URL = "https://www.ecrl.com.my/";
 
 export type EcrlStation = { name: string; state: string; express: boolean; note?: string };
@@ -44,8 +48,8 @@ export const ECRL_FARES: { to: string; transit: number; express: number }[] = [
 ];
 
 export const ECRL_FAQ: [string, string][] = [
-  ["When does the ECRL open?",
-   "Passenger service on the first section, ITT Gombak (Selangor) to Kota Bharu (Kelantan), is targeted for 12 December 2026, subject to final safety and regulatory approval. Confirm the date on ecrl.com.my."],
+  ["Is the ECRL open?",
+   "Yes. Passenger service on the first section, ITT Gombak (Selangor) to Kota Bharu (Kelantan), began on 12 December 2026. The trip takes about four hours. The rest of the line, from Gombak to Port Klang, is reported for January 2028. Check train times on ecrl.com.my or the official ECRL app."],
   ["How much is the ECRL from Gombak to Kota Bharu?",
    "Starting one-way economy fares announced in October 2026 are RM125 on Transit trains and RM147 on Express trains. Fares are dynamic, so the price depends on the date, the train and demand."],
   ["Which stations do ECRL Express trains stop at?",

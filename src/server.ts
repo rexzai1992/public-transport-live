@@ -267,6 +267,16 @@ app.use(
   })
 );
 
+/* Browsers and home-screen shortcuts ask for these fixed paths even though the
+   pages declare their icons; answer with the app icon instead of a 404. */
+const appIcon = path.join(process.cwd(), "public", "assets", "icon-192.png");
+for (const iconPath of ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"]) {
+  app.get(iconPath, (_req, res) => {
+    res.setHeader("Cache-Control", "public, max-age=604800");
+    res.type("png").sendFile(appIcon);
+  });
+}
+
 app.get("/health", (_req, res) => {
   res.json({ ok: true });
 });

@@ -1765,7 +1765,9 @@ function shortBusLabel(value) {
   if (sg) return sg[1];
   const stripped = text.replace(/^(RAPID|RKL|RPP|RKN)[\s_-]*/i, "");
   const candidate = stripped || text;
-  return candidate.length <= 6 ? candidate : candidate.slice(-6);
+  // Malaysian plates run to 7–10 characters (JXB6114, MADANI1059): keep them
+  // whole. Only long internal ids are cut, to their last 8 characters.
+  return candidate.length <= 10 ? candidate : candidate.slice(-8);
 }
 
 function vehiclePopup(feature) {

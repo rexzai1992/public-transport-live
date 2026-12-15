@@ -10,7 +10,7 @@ import { planJourney, searchStops, stopConnections, type Journey, type StopConne
 import { DEFAULT_JOURNEY_FEEDS } from "./routes.js";
 import { buildRouteStopSchedule, formatGtfsMinutes } from "./schedule.js";
 import { providerProfile, serviceClockForFeed } from "./providers/profiles.js";
-import { ECRL_CHECKED_ON, ECRL_FAQ, ECRL_FARES, ECRL_OFFICIAL_URL, ECRL_STATIONS, ECRL_TARGET_OPENING } from "./ecrl.js";
+import { ECRL_CHECKED_ON, ECRL_FAQ, ECRL_FARES, ECRL_OFFICIAL_URL, ECRL_OPENED_ON, ECRL_PHASE2_TARGET, ECRL_STATIONS } from "./ecrl.js";
 
 export const seoRouter = Router();
 
@@ -1257,7 +1257,7 @@ const FAQS: [string, string][] = [
    nothing here pretends to be a timetable or live data. */
 seoRouter.get("/ecrl", (_req, res) => {
   const url = "https://public.kaynx1.com/ecrl";
-  const opening = new Date(`${ECRL_TARGET_OPENING}T00:00:00+08:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kuala_Lumpur" });
+  const opening = new Date(`${ECRL_OPENED_ON}T00:00:00+08:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kuala_Lumpur" });
   const checked = new Date(`${ECRL_CHECKED_ON}T00:00:00+08:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kuala_Lumpur" });
   const schema = JSON.stringify([
     {
@@ -1303,7 +1303,7 @@ seoRouter.get("/ecrl", (_req, res) => {
   res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ECRL East Coast Rail Link — stations, Express stops & fares | Public Transport Live</title>
-<meta name="description" content="ECRL (East Coast Rail Link) Gombak to Kota Bharu: all 16 stations, the 4 Express stops, starting fares from RM60, tickets and how to reach ITT Gombak by LRT. Passenger service targeted for ${esc(opening)}.">
+<meta name="description" content="ECRL (East Coast Rail Link) Gombak to Kota Bharu: all 16 stations, the 4 Express stops, starting fares from RM60, tickets and how to reach ITT Gombak by LRT. Open since ${esc(opening)}.">
 <link rel="canonical" href="${url}">
 <meta property="og:title" content="ECRL East Coast Rail Link — stations, Express stops & fares"><meta property="og:url" content="${url}">
 <script type="application/ld+json">${schema}</script>${PAGE_STYLE}
@@ -1312,7 +1312,7 @@ seoRouter.get("/ecrl", (_req, res) => {
 <p class="crumbs"><a href="/routes">All routes</a> › ECRL</p>
 <h1>ECRL — East Coast Rail Link</h1>
 <p class="sub">Gombak (Kuala Lumpur) → Kuantan → Kuala Terengganu → Kota Bharu · 16 stations · about 520 km</p>
-<p class="note"><b>Passenger service is targeted for ${esc(opening)}</b>, subject to final safety approval. Stations and fares below are as announced by Malaysia Rail Link and reported in October–November 2026 (checked ${esc(checked)}). No official timetable has been published, so this page lists no departure times and nothing here is live. Confirm on <a href="${ECRL_OFFICIAL_URL}" rel="noopener">ecrl.com.my</a>.</p>
+<p class="note"><b>Passenger service began on ${esc(opening)}</b> between ITT Gombak and Kota Bharu, about four hours end to end; Gombak to Port Klang is reported for ${esc(ECRL_PHASE2_TARGET)}. Stations and starting fares below are as announced by Malaysia Rail Link and reported in October–December 2026 (checked ${esc(checked)}). MRL publishes no open timetable or live feed, so this page lists no departure times and nothing here is live. Check train times and buy tickets on <a href="${ECRL_OFFICIAL_URL}" rel="noopener">ecrl.com.my</a>.</p>
 <h2>Stations, south to north</h2>
 <table><tr><th>Station</th><th>State</th><th>Trains</th></tr>${stations}</table>
 <p>Express trains stop only at Gombak, KotaSAS, Kuala Terengganu and Kota Bharu (Gombak–Kota Bharu reported at about four hours). Transit trains call at every station.</p>

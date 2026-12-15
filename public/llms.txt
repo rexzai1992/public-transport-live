@@ -10,7 +10,7 @@ Last updated: 2026-12-02.
 - Penang: Rapid Penang buses, live GPS
 - BAS.MY city buses with live GPS in ten cities: Johor Bahru, Melaka, Ipoh, Seremban (two networks), Alor Setar, Kangar, Kota Bharu, Kuala Terengganu and Kuching
 - Singapore: every public bus with live arrival times and crowding (seats available / standing / crowded); MRT and LRT lines with live platform crowding
-- ECRL (East Coast Rail Link), Gombak to Kota Bharu: a fact page with the 16 stations, the 4 Express stops and starting fares. Passenger service is targeted for 12 December 2026; no timetable or live feed has been published yet, so it is not on the live map
+- ECRL (East Coast Rail Link), Gombak to Kota Bharu: a fact page with the 16 stations, the 4 Express stops and starting fares. Passenger service began on 12 December 2026 (about 4 hours end to end); MRL publishes no open timetable or live feed, so it is not on the live map
 - Journey planner chaining buses and trains with walking transfers, for now or a later departure time
 - Service disruption alerts for Klang Valley rail and Singapore MRT
 
