@@ -13,11 +13,19 @@ import { getSgBusVehicles } from "./sg/vehicles.js";
 import type { StaticGtfsFeed, VehiclePosition } from "./types.js";
 
 type RealtimeCacheEntry = {
-  expiresAt: number;
+  fetchedAt: number;
   vehicles: VehiclePosition[];
 };
 
 const realtimeCache = new Map<FeedId, RealtimeCacheEntry>();
+const realtimeInFlight = new Map<FeedId, Promise<VehiclePosition[]>>();
+
+/* data.gov.my usually answers in under a second but now and then takes
+   5–13 s, and with a 25 s cache the next passenger waited for it: 15% of
+   route views took over a second (12–15 Dec 2026). A copy younger than this
+   is served at once while a fresh one loads behind it. Each vehicle keeps
+   its own timestamp, so the app still marks quiet ones "No signal". */
+const REALTIME_STALE_MAX_MS = 2 * 60 * 1000;
 
 export function getRealtimeVehicleUrl(feedId: FeedId): string | null {
   return feedDefinition(feedId).realtimeUrl;
@@ -45,10 +53,43 @@ export async function getVehiclePositions(
   }
 
   const cached = realtimeCache.get(feedId);
-  if (cached && cached.expiresAt > Date.now()) {
+  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
+  if (cached && age < REALTIME_GTFS_TTL_MS) {
     return cached.vehicles;
   }
 
+  const refresh = refreshVehiclePositions(feedId, url, staticFeed);
+  if (cached && age < REALTIME_STALE_MAX_MS) {
+    refresh.catch(() => {
+      /* the copy being served stays; the next request tries again */
+    });
+    return cached.vehicles;
+  }
+  return refresh;
+}
+
+/* One download per feed at a time: passengers who arrive while it runs share it. */
+function refreshVehiclePositions(
+  feedId: FeedId,
+  url: string,
+  staticFeed?: StaticGtfsFeed
+): Promise<VehiclePosition[]> {
+  const running = realtimeInFlight.get(feedId);
+  if (running) {
+    return running;
+  }
+  const task = downloadVehiclePositions(feedId, url, staticFeed).finally(() => {
+    realtimeInFlight.delete(feedId);
+  });
+  realtimeInFlight.set(feedId, task);
+  return task;
+}
+
+async function downloadVehiclePositions(
+  feedId: FeedId,
+  url: string,
+  staticFeed?: StaticGtfsFeed
+): Promise<VehiclePosition[]> {
   const buffer = await fetchArrayBuffer(url);
   const feed = GtfsRealtimeBindings.transit_realtime.FeedMessage.decode(
     new Uint8Array(buffer)
@@ -94,7 +135,7 @@ export async function getVehiclePositions(
     });
 
   realtimeCache.set(feedId, {
-    expiresAt: Date.now() + REALTIME_GTFS_TTL_MS,
+    fetchedAt: Date.now(),
     vehicles
   });
 
